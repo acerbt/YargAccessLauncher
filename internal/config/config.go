@@ -24,7 +24,7 @@ var (
 )
 
 const (
-	DefaultModRepo  = "MichaelJohann1/YargAccess"
+	DefaultModRepo  = "acerbt/YargAccess"
 	DefaultModAsset = `^YargAccess-.*\.zip$`
 )
 

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	Repo  = "MichaelJohann1/YargAccessLauncher"
+	Repo  = "acerbt/YargAccessLauncher"
 	Asset = `^YargAccessLauncher-.*\.zip$`
 	Exe   = "YargAccessLauncher.exe"
 )
@@ -59,7 +59,7 @@ func Check() (*Update, error) {
 	if err != nil {
 		return nil, err
 	}
-	if github.Compare(github.ParseVersion(rel.TagName), github.ParseVersion(currentVersion)) <= 0 {
+	if !github.Newer(rel.TagName, currentVersion) {
 		return nil, nil
 	}
 	a, err := rel.FindAsset(Asset)

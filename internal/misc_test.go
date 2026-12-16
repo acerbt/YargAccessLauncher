@@ -68,6 +68,19 @@ func TestMarkdownToText(t *testing.T) {
 	}
 }
 
+func TestVersionDigits(t *testing.T) {
+	// Every number counts, so releases of the same patch version are told apart.
+	if !github.Newer("v0.1.10.2", "0.1.10.1") || github.Newer("v0.1.10.1", "0.1.10.2") {
+		t.Fatal("0.1.10.2 is not after 0.1.10.1")
+	}
+	if github.Newer("0.1.10.0", "0.1.10") || github.Newer("0.1.10", "0.1.10.0") {
+		t.Fatal("0.1.10 and 0.1.10.0 differ")
+	}
+	if !github.Newer("0.1.10.1", "0.1.10") || !github.Newer("0.2", "0.1.10.9") {
+		t.Fatal("order wrong")
+	}
+}
+
 func TestVersionOrder(t *testing.T) {
 	if github.Compare(github.ParseVersion("v0.10.0"), github.ParseVersion("0.9.9")) <= 0 {
 		t.Fatal("0.10.0 not after 0.9.9")

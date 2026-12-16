@@ -118,10 +118,10 @@ func ReleaseAssetURL(repo, tag, name string) string {
 
 var digits = regexp.MustCompile(`\d+`)
 
-// ParseVersion turns "v1.2.3" into [1 2 3]; empty when the text has no number.
+// ParseVersion turns "v1.2.3.4" into [1 2 3 4], every number in the text; empty when it has none.
 func ParseVersion(text string) []int {
 	var out []int
-	for _, m := range digits.FindAllString(text, 3) {
+	for _, m := range digits.FindAllString(text, -1) {
 		n, _ := strconv.Atoi(m)
 		out = append(out, n)
 	}
