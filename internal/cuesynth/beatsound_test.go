@@ -363,9 +363,9 @@ func TestAnalogTick(t *testing.T) {
 	if got.Describe() != p.Describe() || got.Ticks[0].Analog == nil || got.Ticks[0].Analog.BellMs != 900 {
 		t.Fatal(got.Describe())
 	}
-	r := ParseBeatProfile("A analog click=500 body=1 noise=9 bell=10 bellms=99999 belldb=-90\nB analog click=5 bell=0\nB 440\n")
+	r := ParseBeatProfile("A analog click=500 pitch=1 noise=9 bell=10 bellms=99999 belldb=-90\nB analog click=5 bell=0\nB 440\n")
 	a := r.Ticks[0].Analog
-	if a.ClickMs != 100 || a.BodyHz != 100 || a.Noise != 1 || a.BellHz != 50 || a.BellMs != 3000 || a.BellDb != -24 || r.Ticks[1].Analog != nil || r.Ticks[1].Hz != 440 {
+	if a.ClickMs != 100 || a.PitchHz != 100 || a.Noise != 1 || a.BellHz != 50 || a.BellMs != 3000 || a.BellDb != -24 || r.Ticks[1].Analog != nil || r.Ticks[1].Hz != 440 {
 		t.Fatalf("%+v %+v", a, r.Ticks[1])
 	}
 	// A clone does not share its analog settings.
@@ -373,5 +373,26 @@ func TestAnalogTick(t *testing.T) {
 	c.Ticks[0].Analog.BellHz = 1
 	if p.Ticks[0].Analog.BellHz != 880 {
 		t.Fatal("shared")
+	}
+}
+
+func TestAnalogIsNoise(t *testing.T) {
+	// The default analog click is noise, not a tone, and the old body key is still read.
+	if a := NewBeatAnalog(); a.Noise != 1 {
+		t.Fatal(a)
+	}
+	if r := ParseBeatProfile("A analog body=1234\n"); r.Ticks[0].Analog.PitchHz != 1234 {
+		t.Fatal(r.Ticks[0].Analog)
+	}
+	// A click of noise is not periodic: the Hz-per-second autocorrelation at the pitch's period stays low.
+	s := BeatPreset("analog").Sounds("")[1].Samples
+	period := int(RATE / 1600)
+	var ac, e float64
+	for i := 0; i+period < min(len(s), 400); i++ {
+		ac += s[i] * s[i+period]
+		e += s[i] * s[i]
+	}
+	if e == 0 || ac/e > 0.6 {
+		t.Fatal("tonal", ac/e)
 	}
 }

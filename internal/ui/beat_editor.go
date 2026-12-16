@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,6 +41,7 @@ type beatTickRow struct {
 	fileLabel *walk.Label
 	file      *walk.LineEdit
 	browse    *walk.PushButton
+	noteBtn   *walk.PushButton
 	analogBtn *walk.PushButton
 	analog    cuesynth.BeatAnalog
 }
@@ -152,12 +154,16 @@ func (e *beatEditor) run() {
 		r = row(left)
 		t.hzLabel = label(r, "Tick "+letter+" frequency in hertz:")
 		t.hz = must(walk.NewNumberEdit(r))
-		t.hz.SetDecimals(1)
+		t.hz.SetDecimals(2)
 		t.hz.SetRange(20, 20000)
 		t.hz.SetSpinButtonsVisible(true)
 		name(t.hz, "Tick "+letter+" frequency in hertz")
 		nameChild(t.hz, "Edit", "Tick "+letter+" frequency in hertz")
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.hz, 1)
+		t.noteBtn = button(r, "Note...", func() {
+			e.pickNote(e.dlg, "Tick "+letter+" note", 20, 20000, t.hz.Value(), func(hz float64) { t.hz.SetValue(hz) })
+		})
+		t.noteBtn.Accessibility().SetName("Pick a note for tick " + letter + " frequency")
 		t.fileLabel = label(r, "Tick "+letter+" sample file:")
 		t.file = must(walk.NewLineEdit(r))
 		t.file.SetReadOnly(true)
@@ -285,6 +291,7 @@ func (e *beatEditor) showTick(i int) {
 	sample, analog := t.source.CurrentIndex() == 1, t.source.CurrentIndex() == 2
 	t.hzLabel.SetVisible(!sample && !analog)
 	t.hz.SetVisible(!sample && !analog)
+	t.noteBtn.SetVisible(!sample && !analog)
 	t.fileLabel.SetVisible(sample)
 	t.file.SetVisible(sample)
 	t.browse.SetVisible(sample)
@@ -365,13 +372,14 @@ func (e *beatEditor) editAnalog(i int) {
 	dlg := must(walk.NewDialog(e.dlg))
 	dlg.SetTitle("Tick " + letter + " analog settings")
 	dlg.SetLayout(vbox(8, 8))
-	wrapLabel(dlg, "A pendulum metronome's tick: a click of noise and wood, with a bell that can ring on after it. The click "+
-		"length and the bell ring time are separate, so a short click can sit under a long bell. The test and the game use the "+
-		"tick's gain as for any other tick.")
+	wrapLabel(dlg, "A pendulum metronome's tick: a short click of noise, like the guitar hit bar's, with a bell that can ring on "+
+		"after it. The click length and the bell ring time are separate, so a short click can sit under a long bell.")
 	click := e.numberRow(dlg, "Click length in milliseconds:", 1, 100, 0)
-	body := e.numberRow(dlg, "Click body pitch in hertz:", 100, 8000, 0)
-	noise := e.numberRow(dlg, "Noise in the click, from 0 (a pure tone) to 1 (all noise):", 0, 1, 2)
-	bell := e.numberRow(dlg, "Bell pitch in hertz, or 0 for no bell:", 0, 8000, 1)
+	body := e.numberRow(dlg, "Click pitch in hertz, the centre of the noise:", 100, 8000, 0)
+	e.noteFor(dlg, body, "click pitch", 100, 8000)
+	noise := e.numberRow(dlg, "Noise in the click, 1 for all noise, less to mix in a tone:", 0, 1, 2)
+	bell := e.numberRow(dlg, "Bell pitch in hertz, or 0 for no bell:", 0, 8000, 2)
+	e.noteFor(dlg, bell, "bell pitch", 50, 8000)
 	ring := e.numberRow(dlg, "Bell ring time in milliseconds:", 50, 3000, 0)
 	level := e.numberRow(dlg, "Bell level in dB under the click:", -24, 6, 1)
 	a := t.analog
@@ -395,6 +403,76 @@ func (e *beatEditor) editAnalog(i int) {
 	dlg.SetDefaultButton(ok)
 	dlg.SetCancelButton(cancel)
 	dlg.Starting().Attach(func() { click.SetFocus() })
+	dlg.Run()
+}
+
+// noteFor puts a Note button after a frequency box, in its row.
+func (e *beatEditor) noteFor(owner walk.Form, n *walk.NumberEdit, what string, lo, hi float64) {
+	b := button(n.Parent(), "Note...", func() {
+		e.pickNote(owner, "Note for the "+what, lo, hi, n.Value(), func(hz float64) { n.SetValue(hz) })
+	})
+	b.Accessibility().SetName("Pick a note for the " + what)
+}
+
+// pickNote is a list of the notes of standard tuning (A4 is 440 Hz) that fit lo to hi hertz, for filling a frequency.
+// The list is a real list, so typing a note's name ("c4", "f sharp") jumps to it, and Enter chooses it.
+func (e *beatEditor) pickNote(owner walk.Form, title string, lo, hi, current float64, apply func(hz float64)) {
+	type note struct {
+		name string
+		hz   float64
+	}
+	names := []string{"C", "C sharp / D flat", "D", "D sharp / E flat", "E", "F", "F sharp / G flat", "G", "G sharp / A flat", "A", "A sharp / B flat", "B"}
+	var notes []note
+	for m := 12; m <= 135; m++ {
+		hz := math.Round(440*math.Pow(2, float64(m-69)/12)*100) / 100
+		if hz < lo || hz > hi {
+			continue
+		}
+		n := names[m%12]
+		octave := fmt.Sprint(m/12 - 1)
+		if i := strings.Index(n, " "); i > 0 {
+			n = n[:i] + " " + n[i+1:] // "C sharp / D flat"
+			n = strings.Replace(n, " / ", " "+octave+" / ", 1) + " " + octave
+		} else {
+			n += octave
+		}
+		notes = append(notes, note{n, hz})
+	}
+	if len(notes) == 0 {
+		return
+	}
+	dlg := must(walk.NewDialog(owner))
+	dlg.SetTitle(title)
+	dlg.SetLayout(vbox(8, 8))
+	wrapLabel(dlg, "Notes in standard tuning, A4 = 440 Hz. Type a note's name to jump to it, for example C4, then press Enter to use its frequency.")
+	list := NewReportList(dlg, []Column{{"Note", 240}, {"Frequency", 110}}, "Notes")
+	list.SetMinMaxSize(walk.Size{Height: 260}, walk.Size{})
+	best, bestDist := 0, math.MaxFloat64
+	for i, n := range notes {
+		list.Add(n.name, fmt.Sprintf("%.2f Hz", n.hz))
+		if current > 0 {
+			if d := math.Abs(math.Log(n.hz / current)); d < bestDist {
+				best, bestDist = i, d
+			}
+		}
+	}
+	accept := func() {
+		if i := list.Selected(); i >= 0 && i < len(notes) {
+			apply(notes[i].hz)
+			dlg.Accept()
+		}
+	}
+	list.OnActivated(accept)
+	b := row(dlg)
+	ok := button(b, "OK", accept)
+	hspacer(b)
+	cancel := button(b, "Cancel", func() { dlg.Cancel() })
+	dlg.SetDefaultButton(ok)
+	dlg.SetCancelButton(cancel)
+	dlg.Starting().Attach(func() {
+		list.FocusRow(best)
+		list.SetFocus()
+	})
 	dlg.Run()
 }
 
