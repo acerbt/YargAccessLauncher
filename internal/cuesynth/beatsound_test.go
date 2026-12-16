@@ -1,0 +1,265 @@
+package cuesynth
+
+import (
+	"encoding/binary"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/chartfile"
+)
+
+func letters(p *BeatProfile, num, den, n int) string {
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		l := p.Letter(num, den, i)
+		if l < 0 {
+			sb.WriteByte('-')
+		} else {
+			sb.WriteByte(byte('A' + l))
+		}
+	}
+	return sb.String()
+}
+
+func TestDefaultPatternExtends(t *testing.T) {
+	p := BeatPreset("woodblock")
+	// 4/4 is ABBB; a longer bar is filled out with Bs, a shorter one cut off.
+	for _, c := range []struct {
+		num, den, n int
+		want        string
+	}{{4, 4, 4, "ABBB"}, {6, 4, 6, "ABBBBB"}, {3, 4, 3, "ABB"}, {2, 4, 2, "AB"}, {7, 8, 7, "ABBBBBB"}} {
+		if got := letters(p, c.num, c.den, c.n); got != c.want {
+			t.Fatal(c.num, c.den, got, c.want)
+		}
+	}
+}
+
+func TestOwnPatternRepeatsAndMultiplier(t *testing.T) {
+	p := ParseBeatProfile("pattern 6/8 ABC x2\npattern 4/4 A-BB\n")
+	if got := letters(p, 6, 8, 7); got != "ABCABCA" {
+		t.Fatal(got)
+	}
+	if p.MultiplierFor(6, 8) != 2 || p.MultiplierFor(4, 4) != 1 || p.MultiplierFor(5, 4) != 1 {
+		t.Fatal("multipliers")
+	}
+	if got := letters(p, 4, 4, 4); got != "A-BB" {
+		t.Fatal(got)
+	}
+	// A time signature without its own pattern uses the default.
+	if got := letters(p, 5, 4, 5); got != "ABBBB" {
+		t.Fatal(got)
+	}
+}
+
+func TestPatternsPlayInSongTicks(t *testing.T) {
+	p := ParseBeatProfile("pattern 4/4 ABCD x1\n")
+	m := sigMap(chartfile.Signature{Tick: 0, Num: 4, Den: 4})
+	ticks := beatTicks(m, true, 4.1, p)
+	for i, want := range []int{0, 1, 2, 3, 0, 1, 2, 3} {
+		if ticks[i].letter != want || math.Abs(ticks[i].time-float64(i)*0.5) > 1e-6 {
+			t.Fatal(i, ticks[i])
+		}
+	}
+	// A multiplier of 2 puts two ticks in each count: eighth notes at 120 BPM.
+	p = ParseBeatProfile("pattern 4/4 ABCD x2\n")
+	ticks = beatTicks(m, true, 2.0, p)
+	if len(ticks) < 5 || math.Abs(ticks[1].time-0.25) > 1e-6 || ticks[1].letter != 1 {
+		t.Fatalf("%+v", ticks[:4])
+	}
+	// 1/2: one tick in every two counts; the next bar starts the pattern again.
+	p = ParseBeatProfile("pattern 4/4 AB x1/2\n")
+	ticks = beatTicks(m, true, 4.1, p)
+	if math.Abs(ticks[1].time-1.0) > 1e-6 || ticks[2].letter != 0 || math.Abs(ticks[2].time-2.0) > 1e-6 {
+		t.Fatalf("%+v", ticks[:4])
+	}
+	// A silent count has no play.
+	s := DefaultSettings()
+	s.Beat = ParseBeatProfile("pattern 4/4 A-B-\n")
+	s.BeatBySignature = true
+	m4 := sigMap(chartfile.Signature{Tick: 0, Num: 4, Den: 4})
+	if n := len(ScheduleBeatTicks(m4, s, 0, 1.9)); n != 2 {
+		t.Fatal(n)
+	}
+}
+
+func TestBeatFileRoundTrip(t *testing.T) {
+	p := BeatPreset("square")
+	p.Wave, p.LengthMs, p.VolumeDb, p.RelativeDb = "sinesquare", 22.5, -4, -7.5
+	p.Ticks[2] = BeatTick{Sample: "clap click.wav"}
+	p.Ticks[3].Hz = 333.5
+	p.Default = BeatPattern{"A-BB", 2}
+	p.SetSignature("6/8", BeatPattern{"ABBCBB", 1})
+	p.SetSignature("7/8", BeatPattern{"ABCABCA", 0.5})
+	p.SetSignature("6/8", BeatPattern{"ABBABB", 1})
+	got := ParseBeatProfile(p.Describe())
+	if got.Describe() != p.Describe() {
+		t.Fatal(got.Describe(), p.Describe())
+	}
+	if got.Wave != "sinesquare" || got.Ticks[2].Sample != "clap click.wav" || got.Ticks[3].Hz != 333.5 || len(got.Signatures) != 2 || got.Signatures[0].Letters != "ABBABB" {
+		t.Fatalf("%+v", got)
+	}
+	got.RemoveSignature("6/8")
+	if len(got.Signatures) != 1 || got.Signatures[0].Sig != "7/8" {
+		t.Fatal("remove")
+	}
+	dir := t.TempDir()
+	if err := p.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if s := ReadSettings(dir); s.Beat.Wave != "woodblock" {
+		t.Fatal("no setting: the woodblock")
+	}
+	writeCfg(t, dir, "[YargAccess]\nBeatTickSound = \"custom\"\n")
+	if s := ReadSettings(dir); s.Beat.Wave != "sinesquare" || s.BeatSampleDir != filepath.Join(dir, "UserData", "YargAccessBeatSamples") {
+		t.Fatalf("%+v", s.Beat)
+	}
+	writeCfg(t, dir, "[YargAccess]\nBeatTickSound = \"hihat\"\n")
+	if s := ReadSettings(dir); s.Beat.Wave != "noise" {
+		t.Fatal("preset")
+	}
+}
+
+func TestBeatFileClampsAndSkips(t *testing.T) {
+	p := ParseBeatProfile("wave bogus\nlength 9999\nvolume -500\nrelative 99\nA 5\nB sample ..\\x.wav\nC sample sub/x.wav\nD 99999\npattern 3/4 xyz\npattern 5/4 q\n")
+	if p.Wave != "square" || p.LengthMs != 250 || p.VolumeDb != -60 || p.RelativeDb != 6 {
+		t.Fatalf("%+v", p)
+	}
+	if p.Ticks[0].Hz != 20 || p.Ticks[3].Hz != 20000 || p.Ticks[1].Sample != "" || p.Ticks[2].Sample != "" {
+		t.Fatalf("%+v", p.Ticks)
+	}
+	if len(p.Signatures) != 0 {
+		t.Fatal("patterns with no letters are skipped:", p.Signatures)
+	}
+	if ParseBeatProfile("pattern default A x100").Default.Multiplier != 8 {
+		t.Fatal("multiplier clamp")
+	}
+}
+
+func peakOf(d []float64) float64 {
+	m := 0.0
+	for _, v := range d {
+		m = math.Max(m, math.Abs(v))
+	}
+	return m
+}
+
+func TestBeatSoundsLevelsAndWaves(t *testing.T) {
+	for _, id := range BeatSoundIDs {
+		if id == "custom" {
+			continue
+		}
+		p := BeatPreset(id)
+		s := p.Sounds("")
+		gain := math.Pow(10, p.RelativeDb/20)
+		if math.Abs(peakOf(s[0].Samples)-0.8) > 0.01 || math.Abs(peakOf(s[1].Samples)-0.8*gain) > 0.01 {
+			t.Fatal(id, peakOf(s[0].Samples), peakOf(s[1].Samples))
+		}
+		if p.Sounds("") != s {
+			t.Fatal("made once")
+		}
+	}
+	// The original woodblock: the bar tick is 1050 Hz at 0.8, the beat 700 Hz at 0.55.
+	w := BeatPreset("woodblock").Sounds("")
+	want0, want1 := woodblock(1050, 0.8, 64), woodblock(700, 0.55, 63)
+	if len(w[0].Samples) != len(want0) || len(w[1].Samples) != len(want1) {
+		t.Fatal("length")
+	}
+	for i := range want1 {
+		if math.Abs(w[1].Samples[i]-want1[i]) > 0.01 {
+			t.Fatal("beat differs at", i)
+		}
+	}
+	// A square tick is hard-edged: every sample of its first cycle is at the same height, not rounded.
+	sq := beatWave("square", 800, 0.05, 0.8)
+	if math.Abs(math.Abs(sq[40])-math.Abs(sq[41])) > 0.05 {
+		t.Fatal("square")
+	}
+	// A hard square carries far more high-frequency energy than a sine at the same pitch: its jumps show in the
+	// second difference.
+	edge := func(d []float64) float64 {
+		var e float64
+		for i := 2; i < 600 && i < len(d); i++ {
+			x := d[i] - 2*d[i-1] + d[i-2]
+			e += x * x
+		}
+		return e
+	}
+	if edge(sq) < edge(beatWave("sine", 800, 0.05, 0.8))*50 {
+		t.Fatal("a square should have far more edge than a sine")
+	}
+}
+
+func writeWav(t *testing.T, path string, ch, rate, bits int, samples []float64, float bool) {
+	t.Helper()
+	bytes := bits / 8
+	var data []byte
+	for _, v := range samples {
+		for c := 0; c < ch; c++ {
+			switch {
+			case float:
+				data = binary.LittleEndian.AppendUint32(data, math.Float32bits(float32(v)))
+			case bytes == 2:
+				data = binary.LittleEndian.AppendUint16(data, uint16(int16(v*32767)))
+			case bytes == 3:
+				n := int32(v * 8388607)
+				data = append(data, byte(n), byte(n>>8), byte(n>>16))
+			default:
+				data = append(data, byte(128+v*127))
+			}
+		}
+	}
+	tag := 1
+	if float {
+		tag = 3
+	}
+	h := []byte("RIFF")
+	h = binary.LittleEndian.AppendUint32(h, uint32(36+len(data)))
+	h = append(h, "WAVEfmt "...)
+	h = binary.LittleEndian.AppendUint32(h, 16)
+	h = binary.LittleEndian.AppendUint16(h, uint16(tag))
+	h = binary.LittleEndian.AppendUint16(h, uint16(ch))
+	h = binary.LittleEndian.AppendUint32(h, uint32(rate))
+	h = binary.LittleEndian.AppendUint32(h, uint32(rate*ch*bytes))
+	h = binary.LittleEndian.AppendUint16(h, uint16(ch*bytes))
+	h = binary.LittleEndian.AppendUint16(h, uint16(bits))
+	h = append(h, "data"...)
+	h = binary.LittleEndian.AppendUint32(h, uint32(len(data)))
+	if err := os.WriteFile(path, append(h, data...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBeatSamples(t *testing.T) {
+	dir := t.TempDir()
+	var s []float64
+	for i := 0; i < 2205; i++ {
+		s = append(s, 0.25*math.Sin(2*math.Pi*1000*float64(i)/22050)*math.Exp(-float64(i)/500))
+	}
+	for name, cfg := range map[string]struct {
+		ch, rate, bits int
+		float          bool
+	}{"a16.wav": {1, 22050, 16, false}, "b24.wav": {2, 22050, 24, false}, "c8.wav": {1, 22050, 8, false}, "d32f.wav": {1, 22050, 32, true}} {
+		writeWav(t, filepath.Join(dir, name), cfg.ch, cfg.rate, cfg.bits, s, cfg.float)
+		d := readBeatWav(filepath.Join(dir, name), 0.5)
+		// 2205 frames at 22050 Hz are 0.1 s, so 4410 frames at 44100; the peak is set to 0.5.
+		if d == nil || len(d) < 4400 || len(d) > 4410 || math.Abs(peakOf(d)-0.5) > 0.01 {
+			t.Fatal(name, len(d), peakOf(d))
+		}
+	}
+	if readBeatWav(filepath.Join(dir, "missing.wav"), 0.5) != nil {
+		t.Fatal("missing file")
+	}
+	os.WriteFile(filepath.Join(dir, "junk.wav"), []byte("not a wav file at all, nothing in it, no"), 0o644)
+	if readBeatWav(filepath.Join(dir, "junk.wav"), 0.5) != nil {
+		t.Fatal("junk")
+	}
+	// A tick with a usable sample plays it; with a missing one, its frequency.
+	p := ParseBeatProfile("A sample a16.wav\nB sample nothere.wav\n")
+	snd := p.Sounds(dir)
+	if len(snd[0].Samples) < 4400 || len(snd[1].Samples) > 2000 {
+		t.Fatal(len(snd[0].Samples), len(snd[1].Samples))
+	}
+}

@@ -1,0 +1,540 @@
+package cuesynth
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// This is the mod's Audio/BeatSound.cs: what Beat Ticks sound like and which tick plays on which count.
+// Four ticks, A to D, share one waveform and one length (as in a DAW's metronome settings); each is a
+// frequency or a WAV sample. B, C and D sit RelativeDb under A. A pattern of letters for each time signature,
+// with a multiplier, says which tick plays on each count. The mod's Beat Tick Sound setting picks a preset or
+// Custom, which reads UserData\YargAccessBeatTicks.txt; the launcher's editor writes the same file. Change
+// this and the mod's BeatSound.cs together.
+
+// BeatWaves are the waves a tick can have, as written in the file.
+var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
+
+// BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
+var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "custom"}
+
+const (
+	beatMinLength   = 2.0
+	beatMaxLength   = 250.0
+	beatMinVolume   = -60.0
+	beatMaxVolume   = 3.0
+	beatMinRelative = -24.0
+	beatMaxRelative = 6.0
+	beatMaxSampleS  = 2
+	beatFileName    = "YargAccessBeatTicks.txt"
+	beatSampleDir   = "YargAccessBeatSamples"
+)
+
+// BeatTick is one of the four ticks: a frequency, or a WAV file in the samples folder when Sample is set.
+type BeatTick struct {
+	Hz     float64
+	Sample string
+}
+
+// BeatPattern is a letter for each count of a bar (A to D, - for no tick) and how many ticks fall in each count.
+type BeatPattern struct {
+	Letters    string
+	Multiplier float64
+}
+
+// SigPattern is a time signature's own pattern, as "6/8".
+type SigPattern struct {
+	Sig string
+	BeatPattern
+}
+
+// BeatProfile is one Beat Tick Sound.
+type BeatProfile struct {
+	Wave                           string
+	LengthMs, VolumeDb, RelativeDb float64
+	Ticks                          [4]BeatTick
+	Default                        BeatPattern
+	Signatures                     []SigPattern
+
+	sounds    [4]*Sound
+	soundsDir string
+	built     bool
+}
+
+// BeatFilePath is the game's custom beat tick file.
+func BeatFilePath(gameDir string) string {
+	return filepath.Join(gameDir, "UserData", beatFileName)
+}
+
+// BeatSampleDir is the folder of the custom ticks' WAV files.
+func BeatSampleFolder(gameDir string) string {
+	return filepath.Join(gameDir, "UserData", beatSampleDir)
+}
+
+// BeatPreset is one of the built-in sounds: "woodblock" (anything unknown too), "click", "hihat", "beep" or "square".
+func BeatPreset(id string) *BeatProfile {
+	switch id {
+	case "click":
+		return makeBeat("sine", 12, -6, 1600, 1000, 1300, 800)
+	case "hihat":
+		return makeBeat("noise", 25, -6, 9000, 7000, 8000, 6000)
+	case "beep":
+		return makeBeat("sine", 80, -6, 1000, 700, 850, 600)
+	case "square":
+		return makeBeat("square", 15, -6, 800, 400, 600, 300)
+	}
+	return makeBeat("woodblock", 20, -3.25, 1050, 700, 880, 525)
+}
+
+func makeBeat(wave string, ms, rel, a, b, c, d float64) *BeatProfile {
+	p := &BeatProfile{Wave: wave, LengthMs: ms, RelativeDb: rel, Default: BeatPattern{"ABBB", 1}}
+	for i, hz := range []float64{a, b, c, d} {
+		p.Ticks[i].Hz = hz
+	}
+	return p
+}
+
+// Clone is a copy that shares no sounds with p.
+func (p *BeatProfile) Clone() *BeatProfile {
+	c := *p
+	c.Signatures = append([]SigPattern(nil), p.Signatures...)
+	c.sounds, c.built, c.soundsDir = [4]*Sound{}, false, ""
+	return &c
+}
+
+// LoadBeatProfile is the profile the mod would use for the saved Beat Tick Sound: a preset, or for "custom" the
+// file (the Square click preset when there is none or it cannot be read).
+func LoadBeatProfile(gameDir, id string) *BeatProfile {
+	if id != "custom" {
+		return BeatPreset(id)
+	}
+	raw, err := os.ReadFile(BeatFilePath(gameDir))
+	if err != nil {
+		return BeatPreset("square")
+	}
+	return ParseBeatProfile(decodeUTF8Sig(raw))
+}
+
+func clampBeat(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
+
+func beatNumber(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+// ParseBeatProfile reads the file's text; what it cannot read is left as in the Square click preset.
+func ParseBeatProfile(text string) *BeatProfile {
+	p := BeatPreset("square")
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		w := strings.Fields(line)
+		key := strings.ToLower(w[0])
+		switch {
+		case key == "wave" && len(w) > 1:
+			name := strings.ToLower(w[1])
+			switch name {
+			case "sawtooth":
+				name = "saw"
+			case "sine/square", "sine-square":
+				name = "sinesquare"
+			}
+			for _, k := range BeatWaves {
+				if k == name {
+					p.Wave = name
+				}
+			}
+		case key == "length" && len(w) > 1:
+			if v, ok := beatNumber(w[1]); ok {
+				p.LengthMs = clampBeat(v, beatMinLength, beatMaxLength)
+			}
+		case key == "volume" && len(w) > 1:
+			if v, ok := beatNumber(w[1]); ok {
+				p.VolumeDb = clampBeat(v, beatMinVolume, beatMaxVolume)
+			}
+		case key == "relative" && len(w) > 1:
+			if v, ok := beatNumber(w[1]); ok {
+				p.RelativeDb = clampBeat(v, beatMinRelative, beatMaxRelative)
+			}
+		case len(key) == 1 && key[0] >= 'a' && key[0] <= 'd' && len(w) > 1:
+			t := &p.Ticks[key[0]-'a']
+			second := strings.ToLower(w[1])
+			if second == "sample" && len(w) > 2 {
+				name := strings.TrimSpace(line[strings.Index(strings.ToLower(line), "sample")+6:])
+				if name != "" && !strings.ContainsAny(name, `\/:`) && !strings.Contains(name, "..") {
+					t.Sample = name
+				}
+			} else if second == "freq" && len(w) > 2 {
+				if v, ok := beatNumber(w[2]); ok {
+					t.Hz, t.Sample = clampBeat(v, 20, 20000), ""
+				}
+			} else if v, ok := beatNumber(w[1]); ok {
+				t.Hz, t.Sample = clampBeat(v, 20, 20000), ""
+			}
+		case key == "pattern" && len(w) > 2:
+			pat, ok := parseBeatPattern(w[2:])
+			if !ok {
+				continue
+			}
+			if strings.ToLower(w[1]) == "default" {
+				p.Default = pat
+			} else {
+				p.SetSignature(w[1], pat)
+			}
+		}
+	}
+	return p
+}
+
+// parseBeatPattern reads "ABBB" and an optional multiplier: x2, 2x, x1/2, 0.5x.
+func parseBeatPattern(w []string) (BeatPattern, bool) {
+	var sb strings.Builder
+	for _, c := range strings.ToUpper(w[0]) {
+		if (c >= 'A' && c <= 'D') || c == '-' {
+			sb.WriteRune(c)
+		}
+	}
+	if sb.Len() == 0 {
+		return BeatPattern{}, false
+	}
+	letters := sb.String()
+	if len(letters) > 64 {
+		letters = letters[:64]
+	}
+	pat := BeatPattern{letters, 1}
+	if len(w) > 1 {
+		m := strings.Trim(strings.ToLower(w[1]), "x")
+		v := 1.0
+		if i := strings.Index(m, "/"); i > 0 {
+			a, ok1 := beatNumber(m[:i])
+			b, ok2 := beatNumber(m[i+1:])
+			if ok1 && ok2 && b != 0 {
+				v = a / b
+			}
+		} else if f, ok := beatNumber(m); ok {
+			v = f
+		}
+		pat.Multiplier = clampBeat(v, 0.125, 8)
+	}
+	return pat, true
+}
+
+// SetSignature sets or replaces a time signature's own pattern; the editor keeps them in the order added.
+func (p *BeatProfile) SetSignature(sig string, pat BeatPattern) {
+	for i := range p.Signatures {
+		if p.Signatures[i].Sig == sig {
+			p.Signatures[i].BeatPattern = pat
+			return
+		}
+	}
+	p.Signatures = append(p.Signatures, SigPattern{sig, pat})
+}
+
+// RemoveSignature drops a time signature's own pattern, so it uses the default.
+func (p *BeatProfile) RemoveSignature(sig string) {
+	for i := range p.Signatures {
+		if p.Signatures[i].Sig == sig {
+			p.Signatures = append(p.Signatures[:i], p.Signatures[i+1:]...)
+			return
+		}
+	}
+}
+
+// BeatNumber is v with up to three decimals and no trailing zeros, as the mod writes numbers.
+func BeatNumber(v float64) string {
+	s := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(v, 'f', 3, 64), "0"), ".")
+	if s == "-0" || s == "" {
+		return "0"
+	}
+	return s
+}
+
+// BeatMultiplierText is a multiplier as the file writes it: x2, x1/2.
+func BeatMultiplierText(m float64) string {
+	if m >= 1 {
+		return "x" + BeatNumber(m)
+	}
+	return "x1/" + BeatNumber(1/m)
+}
+
+// Describe is the file's text, with the same header the mod writes.
+func (p *BeatProfile) Describe() string {
+	var sb strings.Builder
+	sb.WriteString("# YargAccess beat ticks. Used when Beat Tick Sound is Custom. Lines starting with # are ignored.\n")
+	sb.WriteString(fmt.Sprintf("# wave: sine, triangle, square, sinesquare (half sine, half square), saw, noise or woodblock. length: milliseconds, %s to %s.\n", BeatNumber(beatMinLength), BeatNumber(beatMaxLength)))
+	sb.WriteString(fmt.Sprintf("# volume: decibels, %s to %s. relative: how many decibels B, C and D are under A, %s to %s.\n", BeatNumber(beatMinVolume), BeatNumber(beatMaxVolume), BeatNumber(beatMinRelative), BeatNumber(beatMaxRelative)))
+	sb.WriteString("# A to D: a frequency in hertz (20 to 20000), or: sample name.wav (a WAV file in UserData\\YargAccessBeatSamples).\n")
+	sb.WriteString("# pattern: a time signature or default, then a letter for each tick (A to D, - for none), then an optional multiplier\n")
+	sb.WriteString("# (x1, x2, x4, x1/2, x1/4). Bars with no pattern of their own use default, cut off or filled with its last letter.\n")
+	sb.WriteString("wave " + p.Wave + "\n")
+	sb.WriteString("length " + BeatNumber(p.LengthMs) + "\n")
+	sb.WriteString("volume " + BeatNumber(p.VolumeDb) + "\n")
+	sb.WriteString("relative " + BeatNumber(p.RelativeDb) + "\n")
+	for i, t := range p.Ticks {
+		what := BeatNumber(t.Hz)
+		if t.Sample != "" {
+			what = "sample " + t.Sample
+		}
+		sb.WriteString(string(rune('A'+i)) + " " + what + "\n")
+	}
+	sb.WriteString("pattern default " + p.Default.Letters + " " + BeatMultiplierText(p.Default.Multiplier) + "\n")
+	for _, s := range p.Signatures {
+		sb.WriteString("pattern " + s.Sig + " " + s.Letters + " " + BeatMultiplierText(s.Multiplier) + "\n")
+	}
+	return sb.String()
+}
+
+// Save writes the profile to the game's custom file, making UserData if it is not there.
+func (p *BeatProfile) Save(gameDir string) error {
+	path := BeatFilePath(gameDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(p.Describe()), 0o644)
+}
+
+// Letter is the tick for position idx of a bar of num/den (0 is the bar's first), 0 to 3 for A to D, or -1 for none.
+// A pattern of the signature's own repeats when short and is cut off when long; the default pattern is filled
+// out with its last letter.
+func (p *BeatProfile) Letter(num, den, idx int) int {
+	sig := fmt.Sprintf("%d/%d", num, den)
+	var c byte
+	found := false
+	for _, s := range p.Signatures {
+		if s.Sig == sig && s.Letters != "" {
+			c, found = s.Letters[idx%len(s.Letters)], true
+			break
+		}
+	}
+	if !found {
+		l := p.Default.Letters
+		if l == "" {
+			l = "ABBB"
+		}
+		if idx < len(l) {
+			c = l[idx]
+		} else {
+			c = l[len(l)-1]
+		}
+	}
+	if c == '-' {
+		return -1
+	}
+	return int(c - 'A')
+}
+
+// MultiplierFor is the multiplier of the pattern a bar of num/den uses.
+func (p *BeatProfile) MultiplierFor(num, den int) float64 {
+	sig := fmt.Sprintf("%d/%d", num, den)
+	for _, s := range p.Signatures {
+		if s.Sig == sig {
+			return s.Multiplier
+		}
+	}
+	return p.Default.Multiplier
+}
+
+// ---- the sounds ----
+
+// Sounds are the four ticks A to D, made once (again if the samples folder changes).
+func (p *BeatProfile) Sounds(sampleDir string) [4]*Sound {
+	if p.built && p.soundsDir == sampleDir {
+		return p.sounds
+	}
+	gain := math.Pow(10, p.RelativeDb/20)
+	for i := 0; i < 4; i++ {
+		peak := 0.8
+		if i > 0 {
+			peak = math.Min(0.98, 0.8*gain)
+		}
+		d := p.render(i, peak, sampleDir)
+		if d == nil {
+			d = BeatPreset("woodblock").render(i, peak, "")
+		}
+		p.sounds[i] = snd(d)
+	}
+	p.built, p.soundsDir = true, sampleDir
+	return p.sounds
+}
+
+func tickSeed(i int) int64 {
+	switch i {
+	case 0:
+		return 64
+	case 1:
+		return 63
+	}
+	return int64(63 + i)
+}
+
+func (p *BeatProfile) render(i int, peak float64, sampleDir string) []float64 {
+	t := p.Ticks[i]
+	if t.Sample != "" && sampleDir != "" {
+		if d := readBeatWav(filepath.Join(sampleDir, t.Sample), peak); d != nil {
+			return d
+		}
+	}
+	sec, hz := p.LengthMs/1000, t.Hz
+	switch p.Wave {
+	case "woodblock":
+		return woodblockScaled(hz, peak, tickSeed(i), p.LengthMs/20)
+	case "noise":
+		return Noise(hz, sec, 0.0002, sec/4, peak, tickSeed(i))
+	}
+	return beatWave(p.Wave, hz, sec, peak)
+}
+
+// woodblockScaled is woodblock with how long it rings stretched (1 is the original, 20 ms).
+func woodblockScaled(f, peak float64, seed int64, scale float64) []float64 {
+	body := Overlay(Tone(f, 0.08*scale, 0.0002, 0.018*scale, 0, 0.8), Tone(f*2.7, 0.05*scale, 0.0002, 0.008*scale, 0, 0.35), 0)
+	return Level(Overlay(body, Noise(f*2.2, 0.012*scale, 0.0001, 0.003*scale, 0.5, seed), 0), peak)
+}
+
+// beatWave is a decaying tone of a plain wave. Square, sine/square and saw are hard-edged, not the softened
+// ones the other sounds use, so a click cuts through the mix; they fade out over 2 ms, the others 5.
+func beatWave(wave string, hz, sec, peak float64) []float64 {
+	n := frames(sec)
+	d := make([]float64, n)
+	decay, attack := sec/4, 0.0003
+	for i := range d {
+		t := float64(i) / RATE
+		x := t * hz
+		x -= math.Floor(x)
+		env := math.Exp(-t / decay)
+		if t < attack {
+			env *= t / attack
+		}
+		sq := -1.0
+		if x < 0.5 {
+			sq = 1.0
+		}
+		var w float64
+		switch wave {
+		case "square":
+			w = sq
+		case "sinesquare":
+			w = 0.5*sq + 0.5*math.Sin(2*math.Pi*x)
+		case "saw":
+			w = 2*x - 1
+		case "triangle":
+			w = 1 - 4*math.Abs(x-0.5)
+		default:
+			w = math.Sin(2 * math.Pi * t * hz)
+		}
+		d[i] = w * env
+	}
+	normalize(d, peak)
+	fadeLen := RATE / 200
+	if wave == "square" || wave == "sinesquare" || wave == "saw" {
+		fadeLen = RATE / 500
+	}
+	fade := min(n/2, fadeLen)
+	for i := 0; i < fade; i++ {
+		d[n-1-i] *= float64(i) / float64(fade)
+	}
+	return d
+}
+
+// readBeatWav reads a WAV (8, 16, 24 or 32 bit PCM, or 32 bit float; any channels, mixed to mono; any rate), at
+// most two seconds, at RATE and set to the peak. Nil when it cannot be used.
+func readBeatWav(path string, peak float64) []float64 {
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() > 16*1024*1024 {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 44 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return nil
+	}
+	pos, tag, ch, rate, bits, dataAt, dataLen := 12, 0, 0, 0, 0, -1, 0
+	for pos+8 <= len(b) {
+		id := string(b[pos : pos+4])
+		ln := int(int32(binary.LittleEndian.Uint32(b[pos+4:])))
+		body := pos + 8
+		if ln < 0 {
+			break
+		}
+		if id == "fmt " && body+16 <= len(b) {
+			tag = int(binary.LittleEndian.Uint16(b[body:]))
+			ch = int(binary.LittleEndian.Uint16(b[body+2:]))
+			rate = int(binary.LittleEndian.Uint32(b[body+4:]))
+			bits = int(binary.LittleEndian.Uint16(b[body+14:]))
+			if tag == 0xFFFE && ln >= 26 && body+26 <= len(b) {
+				tag = int(binary.LittleEndian.Uint16(b[body+24:]))
+			}
+		} else if id == "data" {
+			dataAt, dataLen = body, min(ln, len(b)-body)
+			break
+		}
+		pos = body + ln + (ln & 1)
+	}
+	if dataAt < 0 || ch < 1 || rate < 1000 || (tag != 1 && tag != 3) {
+		return nil
+	}
+	bytes := bits / 8
+	if bytes < 1 || bytes > 4 || (tag == 3 && bytes != 4) {
+		return nil
+	}
+	frameCount := dataLen / (bytes * ch)
+	mono := make([]float64, frameCount)
+	for f := 0; f < frameCount; f++ {
+		sum := 0.0
+		for c := 0; c < ch; c++ {
+			at := dataAt + (f*ch+c)*bytes
+			var v float64
+			switch {
+			case tag == 3:
+				v = float64(math.Float32frombits(binary.LittleEndian.Uint32(b[at:])))
+			case bytes == 1:
+				v = (float64(b[at]) - 128) / 128
+			case bytes == 2:
+				v = float64(int16(binary.LittleEndian.Uint16(b[at:]))) / 32768
+			case bytes == 3:
+				v = float64((int32(b[at])<<8|int32(b[at+1])<<16|int32(b[at+2])<<24)>>8) / 8388608
+			default:
+				v = float64(int32(binary.LittleEndian.Uint32(b[at:]))) / 2147483648
+			}
+			sum += v
+		}
+		mono[f] = sum / float64(ch)
+	}
+	outLen := min(int(int64(frameCount)*RATE/int64(rate)), RATE*beatMaxSampleS)
+	if outLen < 8 || frameCount == 0 {
+		return nil
+	}
+	d := make([]float64, outLen)
+	for i := range d {
+		src := float64(i) * float64(rate) / RATE
+		i0 := int(src)
+		fr := src - float64(i0)
+		s0 := mono[min(i0, frameCount-1)]
+		s1 := mono[min(i0+1, frameCount-1)]
+		d[i] = s0 + (s1-s0)*fr
+	}
+	mx := 0.0
+	for _, v := range d {
+		mx = math.Max(mx, math.Abs(v))
+	}
+	if mx <= 0 {
+		return nil
+	}
+	k := peak / mx
+	for i := range d {
+		d[i] *= k
+	}
+	fade := min(outLen/2, RATE/200)
+	for i := 0; i < fade; i++ {
+		d[outLen-1-i] *= float64(i) / float64(fade)
+	}
+	return d
+}
