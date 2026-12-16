@@ -22,7 +22,7 @@ import (
 var beatWaveLabels = []string{"Sine", "Triangle", "Square", "Sine/Square", "Sawtooth", "Noise", "Woodblock"}
 
 var beatPresets = []struct{ id, label string }{
-	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"}, {"reaper", "Reaper-style click"}, {"analog", "Mechanical metronome"}, {"analogyamaha", "Mechanical metronome (Yamaha-style)"},
+	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"}, {"reaper", "Reaper-style click"}, {"analog", "Mechanical metronome"}, {"analogyamaha", "Mechanical metronome (Yamaha-style)"}, {"xg", "XG-style metronome"}, {"gs", "GS-style metronome"},
 }
 
 var (
@@ -378,8 +378,13 @@ func (e *beatEditor) editAnalog(i int) {
 	body := e.numberRow(dlg, "Click pitch in hertz, the centre of the noise:", 100, 8000, 0)
 	e.noteFor(dlg, body, "click pitch", 100, 8000)
 	noise := e.numberRow(dlg, "Noise in the click, 1 for all noise, less to mix in a tone:", 0, 1, 2)
+	noiseHz := e.numberRow(dlg, "Noise centre in hertz, or 0 to centre it on the click pitch:", 0, 16000, 0)
+	e.noteFor(dlg, noiseHz, "noise centre", 100, 16000)
 	bell := e.numberRow(dlg, "Bell pitch in hertz, or 0 for no bell:", 0, 8000, 2)
 	e.noteFor(dlg, bell, "bell pitch", 50, 8000)
+	bell2 := e.numberRow(dlg, "Second bell pitch in hertz, or 0 for the bell's usual overtones:", 0, 12000, 2)
+	e.noteFor(dlg, bell2, "second bell pitch", 50, 12000)
+	level2 := e.numberRow(dlg, "Second bell pitch's level in dB under the first:", -24, 6, 1)
 	ring := e.numberRow(dlg, "Bell ring time in milliseconds:", 50, 3000, 0)
 	level := e.numberRow(dlg, "Bell level in dB under the click:", -24, 6, 1)
 	a := t.analog
@@ -389,13 +394,24 @@ func (e *beatEditor) editAnalog(i int) {
 	bell.SetValue(a.BellHz)
 	ring.SetValue(a.BellMs)
 	level.SetValue(a.BellDb)
+	noiseHz.SetValue(a.NoiseHz)
+	bell2.SetValue(a.Bell2Hz)
+	level2.SetValue(a.Bell2Db)
 	b := row(dlg)
 	ok := button(b, "OK", func() {
 		bh := bell.Value()
 		if bh > 0 && bh < 50 {
 			bh = 50
 		}
-		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), PitchHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value()}
+		nh := noiseHz.Value()
+		if nh > 0 && nh < 100 {
+			nh = 100
+		}
+		b2 := bell2.Value()
+		if b2 > 0 && b2 < 50 {
+			b2 = 50
+		}
+		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), PitchHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value(), Bell2Hz: b2, Bell2Db: level2.Value(), NoiseHz: nh}
 		dlg.Accept()
 	})
 	hspacer(b)

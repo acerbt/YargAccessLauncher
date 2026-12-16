@@ -424,3 +424,55 @@ func TestRolandDullerYamahaBrighter(t *testing.T) {
 		t.Fatal("shape")
 	}
 }
+
+func TestXGAndGSPresets(t *testing.T) {
+	xg, gs := BeatPreset("xg"), BeatPreset("gs")
+	if xg.Default.Letters != "ABBB" || gs.Default.Letters != "ABBB" || xg.Ticks[0].Analog.Bell2Hz != 7974 || gs.Ticks[0].Analog.BellHz != 5476 {
+		t.Fatalf("%+v %+v", xg.Ticks[0].Analog, gs.Ticks[0].Analog)
+	}
+	// The GS bell rings nearly twice as long as the XG's; the clicks are about 60 ms.
+	lx, lg := len(xg.Sounds("")[0].Samples), len(gs.Sounds("")[0].Samples)
+	if lg < lx*19/10 || len(xg.Sounds("")[1].Samples) > RATE/10 {
+		t.Fatal(lx, lg, len(xg.Sounds("")[1].Samples))
+	}
+	// A two partial bell holds both pitches: the energy sits near the two, not the usual overtones.
+	if math.Abs(peakOf(xg.Sounds("")[0].Samples)-0.8) > 0.01 {
+		t.Fatal("peak")
+	}
+	// The file keeps the second partial, and clamps it.
+	got := ParseBeatProfile(gs.Describe())
+	if got.Describe() != gs.Describe() || got.Ticks[0].Analog.Bell2Hz != 2053 || got.Ticks[0].Analog.Bell2Db != -15 {
+		t.Fatal(got.Describe())
+	}
+	if r := ParseBeatProfile("A analog bell=1000 bell2=99999 bell2db=-90\n"); r.Ticks[0].Analog.Bell2Hz != 12000 || r.Ticks[0].Analog.Bell2Db != -24 {
+		t.Fatalf("%+v", r.Ticks[0].Analog)
+	}
+	// With no second partial the usual overtones remain (no bell2 in the file).
+	if strings.Contains(BeatPreset("analog").Describe(), "bell2") {
+		t.Fatal("bell2 written for none")
+	}
+}
+
+func TestNoiseCentre(t *testing.T) {
+	// A noise centre of its own is kept in the file, and moves the click's brightness.
+	r := ParseBeatProfile("A analog click=40 pitch=1000 noise=1 noisehz=5000\nB analog click=40 pitch=1000 noise=1\n")
+	if r.Ticks[0].Analog.NoiseHz != 5000 || r.Ticks[1].Analog.NoiseHz != 0 {
+		t.Fatalf("%+v", r.Ticks)
+	}
+	if got := ParseBeatProfile(r.Describe()); got.Describe() != r.Describe() || !strings.Contains(r.Describe(), "noisehz=5000") || strings.Count(r.Describe(), "noisehz") != 1 {
+		t.Fatal(r.Describe())
+	}
+	s := r.Sounds("")
+	bright := func(d []float64) float64 {
+		var a, b float64
+		for i := 2; i < min(len(d), 800); i++ {
+			e := d[i] - 2*d[i-1] + d[i-2]
+			a += e * e
+			b += d[i] * d[i]
+		}
+		return a / b
+	}
+	if bright(s[0].Samples) <= 4*bright(s[1].Samples) {
+		t.Fatal(bright(s[0].Samples), bright(s[1].Samples))
+	}
+}
