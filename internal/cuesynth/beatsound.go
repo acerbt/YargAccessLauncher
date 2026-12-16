@@ -21,7 +21,7 @@ import (
 var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
 
 // BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
-var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "custom"}
+var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "custom"}
 
 const (
 	beatMinLength   = 2.0
@@ -61,8 +61,11 @@ type BeatProfile struct {
 	Envelope                       string
 	LengthMs, VolumeDb, RelativeDb float64
 	Ticks                          [4]BeatTick
-	Default                        BeatPattern
-	Signatures                     []SigPattern
+	// Gain is a tick's own gain under A in dB, for B, C and D when HasGain is set; otherwise RelativeDb applies.
+	Gain       [4]float64
+	HasGain    [4]bool
+	Default    BeatPattern
+	Signatures []SigPattern
 
 	sounds    [4]*Sound
 	soundsDir string
@@ -90,6 +93,15 @@ func BeatPreset(id string) *BeatProfile {
 		return makeBeat("sine", 80, -6, 1000, 700, 850, 600)
 	case "square":
 		return makeBeat("square", 15, -6, 800, 400, 600, 300)
+	case "logic":
+		// A short sine click in C minor: G on the first beat, C on the others, and E flat, a little stronger, on each
+		// group of three in 6/8, 9/8 and 12/8. D is the C an octave up, for a division.
+		p := makeBeat("sine", 40, -4, 783.99, 523.25, 622.25, 1046.5, "decay")
+		p.Gain[2], p.HasGain[2] = -2, true
+		p.SetSignature("6/8", BeatPattern{"ABBCBB", 1})
+		p.SetSignature("9/8", BeatPattern{"ABBCBBCBB", 1})
+		p.SetSignature("12/8", BeatPattern{"ABBCBBCBBCBB", 1})
+		return p
 	}
 	return makeBeat("woodblock", 20, -3.25, 1050, 700, 880, 525)
 }
@@ -173,6 +185,11 @@ func ParseBeatProfile(text string) *BeatProfile {
 		case key == "relative" && len(w) > 1:
 			if v, ok := beatNumber(w[1]); ok {
 				p.RelativeDb = clampBeat(v, beatMinRelative, beatMaxRelative)
+			}
+		case key == "gain" && len(w) > 2 && len(w[1]) == 1 && strings.ToUpper(w[1])[0] >= 'B' && strings.ToUpper(w[1])[0] <= 'D':
+			if v, ok := beatNumber(w[2]); ok {
+				i := strings.ToUpper(w[1])[0] - 'A'
+				p.Gain[i], p.HasGain[i] = clampBeat(v, beatMinRelative, beatMaxRelative), true
 			}
 		case len(key) == 1 && key[0] >= 'a' && key[0] <= 'd' && len(w) > 1:
 			t := &p.Ticks[key[0]-'a']
@@ -281,6 +298,7 @@ func (p *BeatProfile) Describe() string {
 	sb.WriteString("# YargAccess beat ticks. Used when Beat Tick Sound is Custom. Lines starting with # are ignored.\n")
 	sb.WriteString(fmt.Sprintf("# wave: sine, triangle, square, sinesquare (half sine, half square), saw, noise or woodblock. length: milliseconds, %s to %s.\n", BeatNumber(beatMinLength), BeatNumber(beatMaxLength)))
 	sb.WriteString("# envelope: flat holds the level for the whole length, decay dies away (noise and woodblock always decay).\n")
+	sb.WriteString("# gain B, gain C or gain D (optional): that tick's own decibels under A, instead of relative.\n")
 	sb.WriteString(fmt.Sprintf("# volume: decibels, %s to %s. relative: how many decibels B, C and D are under A, %s to %s.\n", BeatNumber(beatMinVolume), BeatNumber(beatMaxVolume), BeatNumber(beatMinRelative), BeatNumber(beatMaxRelative)))
 	sb.WriteString("# A to D: a frequency in hertz (20 to 20000), or: sample name.wav (a WAV file in UserData\\YargAccessBeatSamples).\n")
 	sb.WriteString("# pattern: a time signature or default, then a letter for each tick (A to D, - for none), then an optional multiplier\n")
@@ -290,6 +308,11 @@ func (p *BeatProfile) Describe() string {
 	sb.WriteString("length " + BeatNumber(p.LengthMs) + "\n")
 	sb.WriteString("volume " + BeatNumber(p.VolumeDb) + "\n")
 	sb.WriteString("relative " + BeatNumber(p.RelativeDb) + "\n")
+	for i := 1; i < 4; i++ {
+		if p.HasGain[i] {
+			sb.WriteString("gain " + string(rune('A'+i)) + " " + BeatNumber(p.Gain[i]) + "\n")
+		}
+	}
 	for i, t := range p.Ticks {
 		what := BeatNumber(t.Hz)
 		if t.Sample != "" {
@@ -356,16 +379,26 @@ func (p *BeatProfile) MultiplierFor(num, den int) float64 {
 
 // ---- the sounds ----
 
+// GainOf is tick i's gain under A in dB: its own when it has one, the relative gain for B, C and D, 0 for A.
+func (p *BeatProfile) GainOf(i int) float64 {
+	switch {
+	case i == 0:
+		return 0
+	case p.HasGain[i]:
+		return p.Gain[i]
+	}
+	return p.RelativeDb
+}
+
 // Sounds are the four ticks A to D, made once (again if the samples folder changes).
 func (p *BeatProfile) Sounds(sampleDir string) [4]*Sound {
 	if p.built && p.soundsDir == sampleDir {
 		return p.sounds
 	}
-	gain := math.Pow(10, p.RelativeDb/20)
 	for i := 0; i < 4; i++ {
 		peak := 0.8
 		if i > 0 {
-			peak = math.Min(0.98, 0.8*gain)
+			peak = math.Min(0.98, 0.8*math.Pow(10, p.GainOf(i)/20))
 		}
 		d := p.render(i, peak, sampleDir)
 		if d == nil {

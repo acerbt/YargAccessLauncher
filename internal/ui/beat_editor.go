@@ -21,7 +21,7 @@ import (
 var beatWaveLabels = []string{"Sine", "Triangle", "Square", "Sine/Square", "Sawtooth", "Noise", "Woodblock"}
 
 var beatPresets = []struct{ id, label string }{
-	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"},
+	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"},
 }
 
 var (
@@ -35,6 +35,8 @@ type beatTickRow struct {
 	source    *walk.ComboBox
 	hzLabel   *walk.Label
 	hz        *walk.NumberEdit
+	gainLabel *walk.Label
+	gain      *walk.NumberEdit
 	fileLabel *walk.Label
 	file      *walk.LineEdit
 	browse    *walk.PushButton
@@ -51,6 +53,7 @@ type beatEditor struct {
 	wave, envelope           *walk.ComboBox
 	length, volume, relative *walk.NumberEdit
 	tick                     [4]beatTickRow
+	prevRelative             float64
 	sig                      *walk.ComboBox
 	letters                  *walk.LineEdit
 	mult                     *walk.ComboBox
@@ -132,6 +135,8 @@ func (e *beatEditor) run() {
 	e.length = e.numberRow(left, "Length in milliseconds:", 2, 250, 0)
 	e.volume = e.numberRow(left, "Volume in dB:", -60, 3, 1)
 	e.relative = e.numberRow(left, "Relative gain of ticks B, C and D in dB:", -24, 6, 1)
+	e.prevRelative = e.relative.Value()
+	e.relative.ValueChanged().Attach(e.onRelativeChanged)
 
 	for i := 0; i < 4; i++ {
 		i := i
@@ -158,6 +163,18 @@ func (e *beatEditor) run() {
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.file, 1)
 		t.browse = button(r, "Browse...", func() { e.browseSample(i) })
 		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
+
+		if i > 0 {
+			r = row(left)
+			t.gainLabel = label(r, "Tick "+letter+" gain in dB:")
+			t.gain = must(walk.NewNumberEdit(r))
+			t.gain.SetDecimals(1)
+			t.gain.SetRange(-24, 6)
+			t.gain.SetSpinButtonsVisible(true)
+			name(t.gain, "Tick "+letter+" gain in dB")
+			nameChild(t.gain, "Edit", "Tick "+letter+" gain in dB")
+			r.Layout().(*walk.BoxLayout).SetStretchFactor(t.gain, 1)
+		}
 	}
 
 	// Right: the patterns.
@@ -233,9 +250,13 @@ func (e *beatEditor) fill(p *cuesynth.BeatProfile) {
 	e.length.SetValue(p.LengthMs)
 	e.volume.SetValue(p.VolumeDb)
 	e.relative.SetValue(p.RelativeDb)
+	e.prevRelative = p.RelativeDb
 	for i := range e.tick {
 		t := &e.tick[i]
 		t.hz.SetValue(p.Ticks[i].Hz)
+		if t.gain != nil {
+			t.gain.SetValue(p.GainOf(i))
+		}
 		t.file.SetText(p.Ticks[i].Sample)
 		if p.Ticks[i].Sample != "" {
 			t.source.SetCurrentIndex(1)
@@ -277,8 +298,24 @@ func (e *beatEditor) collect() *cuesynth.BeatProfile {
 			p.Ticks[i].Sample = ""
 		}
 		p.Ticks[i].Hz = t.hz.Value()
+		// A gain that is not the relative gain is the tick's own.
+		p.HasGain[i] = false
+		if t.gain != nil && t.gain.Value() != p.RelativeDb {
+			p.Gain[i], p.HasGain[i] = t.gain.Value(), true
+		}
 	}
 	return p
+}
+
+// onRelativeChanged moves the gains that followed the relative gain along with it; a gain set apart stays.
+func (e *beatEditor) onRelativeChanged() {
+	now := e.relative.Value()
+	for i := 1; i < 4; i++ {
+		if g := e.tick[i].gain; g != nil && g.Value() == e.prevRelative {
+			g.SetValue(now)
+		}
+	}
+	e.prevRelative = now
 }
 
 func (e *beatEditor) onPreset() {
@@ -290,6 +327,7 @@ func (e *beatEditor) onPreset() {
 	cur := e.collect()
 	np := cuesynth.BeatPreset(beatPresets[i].id)
 	cur.Wave, cur.Envelope, cur.LengthMs, cur.RelativeDb, cur.Ticks = np.Wave, np.Envelope, np.LengthMs, np.RelativeDb, np.Ticks
+	cur.Gain, cur.HasGain = np.Gain, np.HasGain
 	e.fill(cur)
 	e.w.announce("Loaded the "+beatPresets[i].label+" sound.", true)
 }

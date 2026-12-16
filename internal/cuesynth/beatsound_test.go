@@ -153,7 +153,7 @@ func TestBeatSoundsLevelsAndWaves(t *testing.T) {
 		}
 		p := BeatPreset(id)
 		s := p.Sounds("")
-		gain := math.Pow(10, p.RelativeDb/20)
+		gain := math.Pow(10, p.GainOf(1)/20)
 		if math.Abs(peakOf(s[0].Samples)-0.8) > 0.01 || math.Abs(peakOf(s[1].Samples)-0.8*gain) > 0.01 {
 			t.Fatal(id, peakOf(s[0].Samples), peakOf(s[1].Samples))
 		}
@@ -291,5 +291,39 @@ func TestFlatEnvelopeHoldsItsLevel(t *testing.T) {
 	}
 	if ParseBeatProfile("envelope decay").Envelope != "decay" || ParseBeatProfile("envelope bogus").Envelope != "flat" {
 		t.Fatal("parse")
+	}
+}
+
+func TestLogicStyleAndTickGains(t *testing.T) {
+	p := BeatPreset("logic")
+	// 4/4 is G then Cs; 6/8, 9/8 and 12/8 mark each group of three.
+	for _, c := range []struct {
+		num, den, n int
+		want        string
+	}{{4, 4, 4, "ABBB"}, {3, 4, 3, "ABB"}, {6, 8, 6, "ABBCBB"}, {9, 8, 9, "ABBCBBCBB"}, {12, 8, 12, "ABBCBBCBBCBB"}} {
+		if got := letters(p, c.num, c.den, c.n); got != c.want {
+			t.Fatal(c.num, c.den, got, c.want)
+		}
+	}
+	if p.Wave != "sine" || p.Ticks[0].Hz != 783.99 || p.Ticks[1].Hz != 523.25 || p.Ticks[2].Hz != 622.25 {
+		t.Fatalf("%+v", p)
+	}
+	// The E flat (tick C) is 2 dB under A, the C (tick B) 4 dB under: C is the slightly stronger.
+	s := p.Sounds("")
+	if peakOf(s[2].Samples) <= peakOf(s[1].Samples) || math.Abs(peakOf(s[2].Samples)-0.8*math.Pow(10, -2.0/20)) > 0.01 {
+		t.Fatal(peakOf(s[1].Samples), peakOf(s[2].Samples))
+	}
+	// The file keeps the gains.
+	got := ParseBeatProfile(p.Describe())
+	if !got.HasGain[2] || got.Gain[2] != -2 || got.HasGain[1] || got.Describe() != p.Describe() {
+		t.Fatal(got.Describe())
+	}
+	if !strings.Contains(p.Describe(), "gain C -2") {
+		t.Fatal("gain line")
+	}
+	// A gain is clamped, and only B, C and D have one.
+	q := ParseBeatProfile("gain B 99\ngain A -5\ngain D -90\n")
+	if q.Gain[1] != 6 || q.Gain[3] != -24 || q.HasGain[0] {
+		t.Fatalf("%+v %+v", q.Gain, q.HasGain)
 	}
 }
