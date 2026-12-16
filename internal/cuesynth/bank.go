@@ -55,6 +55,7 @@ type Bank struct {
 	top       float64
 
 	Riser, SPNote, SPStart *Sound
+	Beat, Measure          *Sound // Beat Ticks: a woodblock, higher and louder on the first beat of a bar
 	Listen, YourTurn       *Sound
 }
 
@@ -138,6 +139,8 @@ func newBank(tonic int, minor bool, riserSeconds float64, drums, toneHolds bool)
 	} else {
 		b.buildDrums(green, steps)
 	}
+	b.Beat = snd(woodblock(700, 0.55, 63))
+	b.Measure = snd(woodblock(1050, 0.8, 64))
 	b.Riser = snd(Glide(top/4, top, riserSeconds, "rise", 0.3))
 	b.riserMs = int(math.RoundToEven(riserSeconds*100)) * 10
 	b.risers = map[int]*Sound{}

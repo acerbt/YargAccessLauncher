@@ -243,6 +243,8 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 		// Start before the first listen swell, not the first note.
 		start = math.Max(0, math.Min(start, calls.Groups[0].CallStart-cuesynth.SwellLength-1.5))
 	}
+	// Beat Ticks, from where the preview starts.
+	plays = append(plays, cuesynth.ScheduleBeatTicks(chart.Tempo, settings, bank, start, end)...)
 	if settings.Mono {
 		for _, p := range plays {
 			p.Pan = 0
