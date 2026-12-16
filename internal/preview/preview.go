@@ -190,7 +190,9 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 	// Every song plays in A minor pentatonic, as the mod.
 	if opt.LookAhead > 0 {
 		settings.LookAheadMs, settings.DrumLookAheadMs = opt.LookAhead, opt.LookAhead
+		settings.LookAheadNote, settings.DrumLookAheadNote = "", ""
 	}
+	settings.Tempo = chart.Tempo
 	ahead := settings.Lead(first, drums)
 	bank := cuesynth.NewBank(9, true, ahead, drums)
 	end := lastEnd + 2.0
