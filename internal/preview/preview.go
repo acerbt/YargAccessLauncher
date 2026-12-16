@@ -210,6 +210,17 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 			notes, calls = cuesynth.CutNotes(notes, chart.Tempo, settings.CallLength)
 		}
 	}
+	if !listenRepeat {
+		// Larger Bar Handling: Clip takes the notes that do not fit out of the chart, as the game does.
+		switch {
+		case drums:
+			drumNotes = settings.ClipDrums(drumNotes)
+		case prokeys:
+			keyNotes = settings.ClipKeys(keyNotes)
+		default:
+			notes = settings.ClipNotes(notes)
+		}
+	}
 	var plays []*cuesynth.Play
 	switch {
 	case drums:

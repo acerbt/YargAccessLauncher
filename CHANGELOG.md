@@ -4,7 +4,7 @@
 
 - This is Acer's build of the launcher. It checks acerbt/YargAccessLauncher for its own updates, and installs and updates the accessibility mod from acerbt/YargAccess by default. A mod repository you already saved in Settings is kept.
 - Updates are found by every number in the version, so 0.1.10.2 is offered to someone on 0.1.10.1. Before, only the first three numbers were compared.
-- The song preview follows the Look-ahead and Drums Look-ahead you saved in the game: a time in milliseconds or a sixteenth, eighth or quarter note, times the Look-ahead Multiplier (1 to 8). A note value follows the song's tempo. A bar Look-ahead, the hit bar sounds, the lead-ins and Cue Loudness Balance are not in the preview yet.
+- The song preview follows the Look-ahead and Drums Look-ahead you saved in the game: a time in milliseconds, a sixteenth, eighth or quarter note, or a number of bars, times the Look-ahead Multiplier (1 to 8). A note value follows the song's tempo. A bar follows the song's time signatures, and Larger Bar Handling works as in the game: Compress squeezes a longer bar's sounds, and Clip takes the notes that do not fit out of the chart. The hit bar sounds, the lead-ins and Cue Loudness Balance are not in the preview yet.
 
 12/13/2026 (0.1.11):
 

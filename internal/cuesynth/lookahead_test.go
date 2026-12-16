@@ -60,14 +60,19 @@ func TestLookAheadNoteValueFollowsTempo(t *testing.T) {
 
 func TestLookAheadSettingsRead(t *testing.T) {
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "UserData"), 0o755)
-	cfg := "[YargAccess]\nLookAheadNote = \"eighth\"\nLookAheadCount = \"3\"\nDrumLookAheadNote = \"250\"\nDrumLookAheadCount = \"9\"\n"
-	os.WriteFile(filepath.Join(dir, "UserData", "MelonPreferences.cfg"), []byte(cfg), 0o644)
+	writeCfg(t, dir, "[YargAccess]\nLookAheadNote = \"eighth\"\nLookAheadCount = \"3\"\nDrumLookAheadNote = \"250\"\nDrumLookAheadCount = \"9\"\n")
 	s := ReadSettings(dir)
 	if s.LookAheadNote != "eighth" || s.LookAheadCount != 3 || s.DrumLookAheadNote != "" || s.DrumLookAheadMs != 250 || s.DrumLookAheadCount != 1 {
 		t.Fatalf("%+v", s)
 	}
 	if s.LeadText(false) != "3 eighth notes" || s.LeadText(true) != "250 millisecond" {
 		t.Fatal(s.LeadText(false), s.LeadText(true))
+	}
+}
+
+func writeCfg(t *testing.T, dir, cfg string) {
+	os.MkdirAll(filepath.Join(dir, "UserData"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "UserData", "MelonPreferences.cfg"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

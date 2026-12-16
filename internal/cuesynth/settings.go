@@ -16,14 +16,18 @@ type Settings struct {
 	// Look-ahead and Drums Look-ahead in milliseconds.
 	LookAheadMs, DrumLookAheadMs int
 	// LookAheadNote and DrumLookAheadNote are the mod's Look-ahead and Drums Look-ahead as saved: "150" to
-	// "300" milliseconds, or "sixteenth", "eighth", "quarter" or "bar" (a bar is not followed yet; the
-	// preview plays it as the milliseconds above). Empty means the milliseconds above.
+	// "300" milliseconds, or "sixteenth", "eighth", "quarter" or "bar". Empty means the
+	// milliseconds above.
 	LookAheadNote, DrumLookAheadNote string
 	// LookAheadCount and DrumLookAheadCount are the multipliers, 1 to 8.
 	LookAheadCount, DrumLookAheadCount int
 	// Tempo is the chart's tempo map, which a note value follows. Without it a note value is
 	// taken at 120 beats per minute.
-	Tempo        *chartfile.TempoMap
+	Tempo *chartfile.TempoMap
+	// LargerBars is Larger Bar Handling: "compress" or "clip". Only a bar Look-ahead uses it.
+	LargerBars   string
+	bars         []int
+	barsTempo    *chartfile.TempoMap
 	CueRepeats   bool
 	Mono         bool    // Mono Sound: every cue in the centre
 	ListenRepeat bool    // Play Style: Listen and Repeat (false: Play What You Hear)
@@ -34,7 +38,7 @@ type Settings struct {
 
 // DefaultSettings is the mod's defaults.
 func DefaultSettings() *Settings {
-	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, CallLength: 2,
+	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", CallLength: 2,
 		Master: 1.0, Volumes: map[string]float64{}}
 }
 
@@ -98,6 +102,9 @@ func ReadSettings(gameDir string) *Settings {
 	// The mod saves the Look-ahead as LookAheadNote: a time in milliseconds or a note value.
 	s.LookAheadNote, s.LookAheadMs = lookAheadChoice(get("LookAheadNote", ""), s.LookAheadMs)
 	s.DrumLookAheadNote, s.DrumLookAheadMs = lookAheadChoice(get("DrumLookAheadNote", ""), s.DrumLookAheadMs)
+	if get("LargerBars", "compress") == "clip" {
+		s.LargerBars = "clip"
+	}
 	s.LookAheadCount = countChoice(get("LookAheadCount", "1"))
 	s.DrumLookAheadCount = countChoice(get("DrumLookAheadCount", "1"))
 	s.CueRepeats = strings.ToLower(get("CueRepeats", "false")) == "true"
@@ -188,12 +195,18 @@ func noteDivision(note string) int {
 // Lead is how far ahead of a note its sound plays, in seconds, as the mod's CueLead: the Look-ahead
 // (or Drums Look-ahead), times its multiplier. Milliseconds are real time. A note value is measured back
 // from the note at time t along the chart's tempo map, so it is longer in a slow passage. A bar is
-// played as the milliseconds, for now.
+// the same place in the bar that many bars before (barLead).
 func (s *Settings) Lead(t float64, drums bool) float64 {
 	note, count := s.noteAndCount(drums)
 	ms := s.LookAheadMs
 	if drums {
 		ms = s.DrumLookAheadMs
+	}
+	if note == "bar" {
+		if s.Tempo == nil {
+			return 2.0 * float64(count)
+		}
+		return s.barLead(t, count)
 	}
 	div := noteDivision(note)
 	if div == 0 {
@@ -218,6 +231,12 @@ func (s *Settings) Lead(t float64, drums bool) float64 {
 // LeadText is the look-ahead for the preview's summary: "300 millisecond", "2 eighth notes".
 func (s *Settings) LeadText(drums bool) string {
 	note, count := s.noteAndCount(drums)
+	if note == "bar" {
+		if count == 1 {
+			return "bar"
+		}
+		return strconv.Itoa(count) + " bars"
+	}
 	if noteDivision(note) == 0 {
 		return strconv.Itoa(int(s.Lead(0, drums)*1000+0.5)) + " millisecond"
 	}
