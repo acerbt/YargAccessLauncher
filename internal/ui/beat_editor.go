@@ -380,6 +380,7 @@ func (e *beatEditor) editAnalog(i int) {
 	noise := e.numberRow(dlg, "Noise in the click, 1 for all noise, less to mix in a tone:", 0, 1, 2)
 	noiseHz := e.numberRow(dlg, "Noise centre in hertz, or 0 to centre it on the click pitch:", 0, 16000, 0)
 	e.noteFor(dlg, noiseHz, "noise centre", 100, 16000)
+	sharp := e.numberRow(dlg, "Noise sharpness, 0.3 a wide hiss to 10 a narrow ring, or 0 for the usual 2:", 0, 10, 1)
 	bell := e.numberRow(dlg, "Bell pitch in hertz, or 0 for no bell:", 0, 8000, 2)
 	e.noteFor(dlg, bell, "bell pitch", 50, 8000)
 	bell2 := e.numberRow(dlg, "Second bell pitch in hertz, or 0 for the bell's usual overtones:", 0, 12000, 2)
@@ -395,6 +396,7 @@ func (e *beatEditor) editAnalog(i int) {
 	ring.SetValue(a.BellMs)
 	level.SetValue(a.BellDb)
 	noiseHz.SetValue(a.NoiseHz)
+	sharp.SetValue(a.NoiseQ)
 	bell2.SetValue(a.Bell2Hz)
 	level2.SetValue(a.Bell2Db)
 	b := row(dlg)
@@ -407,11 +409,15 @@ func (e *beatEditor) editAnalog(i int) {
 		if nh > 0 && nh < 100 {
 			nh = 100
 		}
+		nq := sharp.Value()
+		if nq > 0 && nq < 0.3 {
+			nq = 0.3
+		}
 		b2 := bell2.Value()
 		if b2 > 0 && b2 < 50 {
 			b2 = 50
 		}
-		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), PitchHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value(), Bell2Hz: b2, Bell2Db: level2.Value(), NoiseHz: nh}
+		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), PitchHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value(), Bell2Hz: b2, Bell2Db: level2.Value(), NoiseHz: nh, NoiseQ: nq}
 		dlg.Accept()
 	})
 	hspacer(b)

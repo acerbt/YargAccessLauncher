@@ -476,3 +476,37 @@ func TestNoiseCentre(t *testing.T) {
 		t.Fatal(bright(s[0].Samples), bright(s[1].Samples))
 	}
 }
+
+func TestNoiseSharpness(t *testing.T) {
+	r := ParseBeatProfile("A analog click=40 noise=1 noisehz=2000 q=0.5\nB analog click=40 noise=1 noisehz=2000 q=8\nC analog q=99\nD analog q=0\n")
+	if r.Ticks[0].Analog.NoiseQ != 0.5 || r.Ticks[2].Analog.NoiseQ != 10 || r.Ticks[3].Analog.NoiseQ != 0 {
+		t.Fatalf("%+v", r.Ticks)
+	}
+	if got := ParseBeatProfile(r.Describe()); got.Describe() != r.Describe() || strings.Count(r.Describe(), " q=") != 3 {
+		t.Fatal(r.Describe())
+	}
+	// A narrow band rings (is more tonal) than a wide one.
+	s := r.Sounds("")
+	peakiness := func(d []float64) float64 {
+		n := 1 << 10
+		if len(d) < n {
+			return 0
+		}
+		best, sum := 0.0, 0.0
+		for k := 8; k < n/2; k++ {
+			var re, im float64
+			for i := 0; i < n; i += 2 {
+				ph := 2 * math.Pi * float64(k) * float64(i) / float64(n)
+				re += d[i] * math.Cos(ph)
+				im += d[i] * math.Sin(ph)
+			}
+			m := math.Hypot(re, im)
+			sum += m
+			best = math.Max(best, m)
+		}
+		return best / (sum / float64(n/2-8))
+	}
+	if peakiness(s[1].Samples) <= peakiness(s[0].Samples) {
+		t.Fatal(peakiness(s[0].Samples), peakiness(s[1].Samples))
+	}
+}

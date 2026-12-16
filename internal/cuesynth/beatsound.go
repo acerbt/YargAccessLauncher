@@ -44,6 +44,8 @@ type BeatAnalog struct {
 	Bell2Hz, Bell2Db float64
 	// Where the noise is centred when that is not the pitch (above 0), so a click can be a low tone with bright noise on it.
 	NoiseHz float64
+	// NoiseQ is how narrow the noise band is: a low number is a wide hiss, a high one a narrow ring that sounds pitched. 0 is the usual 2.
+	NoiseQ float64
 }
 
 // NewBeatAnalog is an analog tick with the defaults: a 10 ms click and no bell.
@@ -117,16 +119,16 @@ func BeatPreset(id string) *BeatProfile {
 		p.VolumeDb = -12
 		return p
 	case "analog":
-		return mechanicalBeat(1046.5, 24, 0.6, 1500, 1050, 1500, 2000)
+		return mechanicalBeat(1046.5, 24, 0.9, 1.2, 1500, 1050, 1500, 2000)
 	case "analogyamaha":
-		return mechanicalBeat(739.99, 6, 1, 4200, 3000, 4200, 5200)
+		return mechanicalBeat(739.99, 6, 1, 1.2, 4200, 3000, 4200, 5200)
 	case "xg":
 		// Measured from a recording of a Yamaha XG module's metronome: the bell is very bright, two partials near 3.1 and
 		// 8.0 kHz that ring for about half a second; the click is a short ping near 2.1 kHz with noise on it.
 		p := makeBeat("woodblock", 20, 0, 6000, 2150, 2150, 2150)
 		p.Ticks[0].Analog = &BeatAnalog{ClickMs: 10, PitchHz: 6000, Noise: 1, BellHz: 3094, BellMs: 600, BellDb: -3, Bell2Hz: 7974, Bell2Db: 3}
 		for i := 1; i < 4; i++ {
-			p.Ticks[i].Analog = &BeatAnalog{ClickMs: 60, PitchHz: 2150, Noise: 0.35, NoiseHz: 4500, BellMs: 800, BellDb: -6, Bell2Db: -6}
+			p.Ticks[i].Analog = &BeatAnalog{ClickMs: 85, PitchHz: 2150, Noise: 1, NoiseHz: 2500, NoiseQ: 1.8, BellMs: 800, BellDb: -6, Bell2Db: -6}
 		}
 		return p
 	case "gs":
@@ -135,7 +137,7 @@ func BeatPreset(id string) *BeatProfile {
 		p := makeBeat("woodblock", 20, 0, 4300, 1150, 1150, 1150)
 		p.Ticks[0].Analog = &BeatAnalog{ClickMs: 10, PitchHz: 4300, Noise: 1, BellHz: 5476, BellMs: 1200, BellDb: -8, Bell2Hz: 2053, Bell2Db: -15}
 		for i := 1; i < 4; i++ {
-			p.Ticks[i].Analog = &BeatAnalog{ClickMs: 60, PitchHz: 1150, Noise: 0.65, NoiseHz: 3600, BellMs: 800, BellDb: -6, Bell2Db: -6}
+			p.Ticks[i].Analog = &BeatAnalog{ClickMs: 65, PitchHz: 1150, Noise: 1, NoiseHz: 1400, NoiseQ: 1, BellMs: 800, BellDb: -6, Bell2Db: -6}
 		}
 		return p
 	case "logic":
@@ -154,12 +156,13 @@ func BeatPreset(id string) *BeatProfile {
 // mechanicalBeat is a pendulum metronome: A is a tick with a bell on it, B a tock a little lower, C a tick, D a softer tick
 // with a bell for a division. The pattern alternates tick and tock. The bell is C6 as on a Roland metronome (1046.5 Hz), or
 // F sharp 5 as on a Yamaha (739.99 Hz). A Roland's clicks are duller and ring a little, like an odd woodblock (a longer
-// click at a lower pitch with some tone mixed in); a Yamaha's are brighter and shorter, all noise.
-func mechanicalBeat(bellHz, clickMs, noise, a, b, c, d float64) *BeatProfile {
+// click at a lower pitch with a little tone mixed in); a Yamaha's are brighter and shorter, all noise. The noise is a wide
+// band rather than a narrow ring, so the clicks do not sound like notes.
+func mechanicalBeat(bellHz, clickMs, noise, q, a, b, c, d float64) *BeatProfile {
 	p := makeBeat("woodblock", 20, -3, a, b, c, d)
 	for i, hz := range []float64{a, b, c, d} {
 		an := NewBeatAnalog()
-		an.ClickMs, an.PitchHz, an.Noise = clickMs, hz, noise
+		an.ClickMs, an.PitchHz, an.Noise, an.NoiseQ = clickMs, hz, noise, q
 		if i == 3 {
 			an.ClickMs = clickMs * 2 / 3
 		}
@@ -295,6 +298,11 @@ func ParseBeatProfile(text string) *BeatProfile {
 						if v > 0 {
 							a.NoiseHz = clampBeat(v, 100, 16000)
 						}
+					case "q":
+						a.NoiseQ = 0
+						if v > 0 {
+							a.NoiseQ = clampBeat(v, 0.3, 10)
+						}
 					case "bell2":
 						a.Bell2Hz = 0
 						if v > 0 {
@@ -428,7 +436,7 @@ func (p *BeatProfile) Describe() string {
 		if t.Sample != "" {
 			what = "sample " + t.Sample
 		} else if a := t.Analog; a != nil {
-			what = "analog click=" + BeatNumber(a.ClickMs) + " pitch=" + BeatNumber(a.PitchHz) + " noise=" + BeatNumber(a.Noise) + noiseHzText(a) +
+			what = "analog click=" + BeatNumber(a.ClickMs) + " pitch=" + BeatNumber(a.PitchHz) + " noise=" + BeatNumber(a.Noise) + noiseHzText(a) + noiseQText(a) +
 				" bell=" + BeatNumber(a.BellHz) + " bellms=" + BeatNumber(a.BellMs) + " belldb=" + BeatNumber(a.BellDb)
 			if a.Bell2Hz > 0 {
 				what += " bell2=" + BeatNumber(a.Bell2Hz) + " bell2db=" + BeatNumber(a.Bell2Db)
@@ -713,6 +721,13 @@ func readBeatWav(path string, peak float64) []float64 {
 	return d
 }
 
+func noiseQText(a *BeatAnalog) string {
+	if a.NoiseQ > 0 {
+		return " q=" + BeatNumber(a.NoiseQ)
+	}
+	return ""
+}
+
 func noiseHzText(a *BeatAnalog) string {
 	if a.NoiseHz > 0 {
 		return " noisehz=" + BeatNumber(a.NoiseHz)
@@ -737,7 +752,11 @@ func renderBeatAnalog(a *BeatAnalog, peak float64, seed int64) []float64 {
 		centre = a.NoiseHz
 	}
 	w0 := 2 * math.Pi * math.Min(centre, RATE*0.45) / RATE
-	alpha := math.Sin(w0) / (2 * 2.0)
+	q := 2.0
+	if a.NoiseQ > 0 {
+		q = a.NoiseQ
+	}
+	alpha := math.Sin(w0) / (2 * q)
 	a0 := 1 + alpha
 	b0, b2, a1, a2 := alpha/a0, -alpha/a0, -2*math.Cos(w0)/a0, (1-alpha)/a0
 	var x1, x2, y1, y2 float64
