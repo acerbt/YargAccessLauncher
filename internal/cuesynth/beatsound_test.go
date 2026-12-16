@@ -385,8 +385,8 @@ func TestAnalogIsNoise(t *testing.T) {
 		t.Fatal(r.Ticks[0].Analog)
 	}
 	// A click of noise is not periodic: the Hz-per-second autocorrelation at the pitch's period stays low.
-	s := BeatPreset("analog").Sounds("")[1].Samples
-	period := int(RATE / 1600)
+	s := BeatPreset("analogyamaha").Sounds("")[1].Samples
+	period := int(RATE / 3000)
 	var ac, e float64
 	for i := 0; i+period < min(len(s), 400); i++ {
 		ac += s[i] * s[i+period]
@@ -403,5 +403,24 @@ func TestRolandAndYamahaBells(t *testing.T) {
 	}
 	if BeatPreset("analogyamaha").Default.Letters != "ABCB" || BeatPreset("analogyamaha").Ticks[1].Analog.BellHz != 0 {
 		t.Fatal("yamaha")
+	}
+}
+
+func TestRolandDullerYamahaBrighter(t *testing.T) {
+	// Second-difference energy over first-difference energy: higher for a brighter click.
+	bright := func(d []float64) float64 {
+		var a, b float64
+		for i := 2; i < min(len(d), 800); i++ {
+			a += (d[i] - 2*d[i-1] + d[i-2]) * (d[i] - 2*d[i-1] + d[i-2])
+			b += d[i] * d[i]
+		}
+		return a / b
+	}
+	r, y := BeatPreset("analog"), BeatPreset("analogyamaha")
+	if bright(y.Sounds("")[1].Samples) <= 2*bright(r.Sounds("")[1].Samples) {
+		t.Fatal(bright(y.Sounds("")[1].Samples), bright(r.Sounds("")[1].Samples))
+	}
+	if r.Ticks[1].Analog.ClickMs <= y.Ticks[1].Analog.ClickMs*2 || r.Ticks[1].Analog.Noise >= 1 || y.Ticks[1].Analog.Noise != 1 {
+		t.Fatal("shape")
 	}
 }

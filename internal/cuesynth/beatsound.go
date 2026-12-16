@@ -112,9 +112,9 @@ func BeatPreset(id string) *BeatProfile {
 		p.VolumeDb = -12
 		return p
 	case "analog":
-		return mechanicalBeat(1046.5)
+		return mechanicalBeat(1046.5, 24, 0.6, 1500, 1050, 1500, 2000)
 	case "analogyamaha":
-		return mechanicalBeat(739.99)
+		return mechanicalBeat(739.99, 6, 1, 4200, 3000, 4200, 5200)
 	case "logic":
 		// A short sine click in C minor: G on the first beat, C on the others, and E flat, a little stronger, on each
 		// group of three in 6/8, 9/8 and 12/8. D is the C an octave up, for a division.
@@ -130,12 +130,17 @@ func BeatPreset(id string) *BeatProfile {
 
 // mechanicalBeat is a pendulum metronome: A is a tick with a bell on it, B a tock a little lower, C a tick, D a softer tick
 // with a bell for a division. The pattern alternates tick and tock. The bell is C6 as on a Roland metronome (1046.5 Hz), or
-// F sharp 5 as on a Yamaha (739.99 Hz).
-func mechanicalBeat(bellHz float64) *BeatProfile {
-	p := makeBeat("woodblock", 20, -3, 2400, 1600, 2400, 3200)
-	for i, c := range []struct{ ms, hz float64 }{{12, 2400}, {12, 1600}, {12, 2400}, {8, 3200}} {
-		p.Ticks[i].Analog = NewBeatAnalog()
-		p.Ticks[i].Analog.ClickMs, p.Ticks[i].Analog.PitchHz = c.ms, c.hz
+// F sharp 5 as on a Yamaha (739.99 Hz). A Roland's clicks are duller and ring a little, like an odd woodblock (a longer
+// click at a lower pitch with some tone mixed in); a Yamaha's are brighter and shorter, all noise.
+func mechanicalBeat(bellHz, clickMs, noise, a, b, c, d float64) *BeatProfile {
+	p := makeBeat("woodblock", 20, -3, a, b, c, d)
+	for i, hz := range []float64{a, b, c, d} {
+		an := NewBeatAnalog()
+		an.ClickMs, an.PitchHz, an.Noise = clickMs, hz, noise
+		if i == 3 {
+			an.ClickMs = clickMs * 2 / 3
+		}
+		p.Ticks[i].Analog = an
 	}
 	p.Ticks[0].Analog.BellHz, p.Ticks[0].Analog.BellMs, p.Ticks[0].Analog.BellDb = bellHz, 900, -8
 	p.Default = BeatPattern{"ABCB", 1}
