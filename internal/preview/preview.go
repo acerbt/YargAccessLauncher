@@ -316,3 +316,23 @@ func newKeyBank(settings *cuesynth.Settings) *cuesynth.KeyBank {
 	}
 	return cuesynth.NewKeyBank()
 }
+
+// PlayBeatTest plays a few bars of Beat Ticks at 120 beats per minute, in bars of num/den and in the pattern the
+// profile has for that signature, so the beat tick editor can be heard without a song. It makes the sound the
+// current preview. The sample folder holds the ticks' WAV files.
+func PlayBeatTest(gameDir string, profile *cuesynth.BeatProfile, sampleDir string, num, den, bars int) error {
+	tempo := &chartfile.TempoMap{Resolution: 480, Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
+		Signatures: []chartfile.Signature{{Tick: 0, Num: num, Den: den}}}
+	tempo.Finish()
+	end := 2.0 * float64(num) / float64(den) * float64(bars) // a quarter note lasts 0.5 s, so a bar of num/den lasts 2*num/den s
+	settings := cuesynth.DefaultSettings()
+	settings.BeatTicks, settings.BeatBySignature, settings.Beat, settings.BeatSampleDir = true, true, profile, sampleDir
+	plays := cuesynth.ScheduleBeatTicks(tempo, settings, 0, end-0.01)
+	track := cuesynth.NewCueTrack(plays, end+0.6)
+	player, err := bass.NewPlayer(gameDir, trackAdapter{track}, nil, 0, 1.0)
+	if err != nil {
+		return err
+	}
+	bass.SetCurrent(player)
+	return player.Start(0)
+}
