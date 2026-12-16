@@ -327,3 +327,14 @@ func TestLogicStyleAndTickGains(t *testing.T) {
 		t.Fatalf("%+v %+v", q.Gain, q.HasGain)
 	}
 }
+
+func TestReaperStyle(t *testing.T) {
+	p := BeatPreset("reaper")
+	if p.Wave != "sine" || p.Envelope != "flat" || p.LengthMs != 4 || p.VolumeDb != -12 || p.RelativeDb != -6 ||
+		p.Ticks[0].Hz != 1760 || p.Ticks[1].Hz != 880 || p.Ticks[2].Hz != 660 || p.Ticks[3].Hz != 440 || p.Default.Letters != "ABBB" {
+		t.Fatalf("%+v", p)
+	}
+	if got := ParseBeatProfile(p.Describe()); got.Describe() != p.Describe() || got.VolumeDb != -12 {
+		t.Fatal(got.Describe())
+	}
+}

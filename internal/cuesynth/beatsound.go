@@ -21,7 +21,7 @@ import (
 var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
 
 // BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
-var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "custom"}
+var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "custom"}
 
 const (
 	beatMinLength   = 2.0
@@ -93,6 +93,11 @@ func BeatPreset(id string) *BeatProfile {
 		return makeBeat("sine", 80, -6, 1000, 700, 850, 600)
 	case "square":
 		return makeBeat("square", 15, -6, 800, 400, 600, 300)
+	case "reaper":
+		// Reaper's stock metronome: a 4 ms flat sine, 1760, 880, 660 and 440 Hz, 6 dB under A for B to D, volume -12 dB.
+		p := makeBeat("sine", 4, -6, 1760, 880, 660, 440)
+		p.VolumeDb = -12
+		return p
 	case "logic":
 		// A short sine click in C minor: G on the first beat, C on the others, and E flat, a little stronger, on each
 		// group of three in 6/8, 9/8 and 12/8. D is the C an octave up, for a division.
