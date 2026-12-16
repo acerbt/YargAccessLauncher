@@ -61,8 +61,8 @@ func newGamePage(w *MainWindow) *GamePage {
 		{"&Check for updates", p.onCheck},
 		{"&Repair the accessibility mod (reinstall MelonLoader, mod and speech files)", p.onRepair},
 		{"Reinstall YARG from &scratch (keeps your mods and settings)", p.onReinstall},
-		{"Edit the beat tick sounds (custom &metronome)...", w.openBeatEditor},
-		{"Open the beat &tick file folder", w.openBeatFolder},
+		{"Edit the beat tick sounds (your own &metronome profiles)...", w.openBeatEditor},
+		{"Open the beat &tick profiles folder", w.openBeatFolder},
 		{"&Open the game folder", func() { w.OpenFolder(w.cfg.ResolvedGameDir()) }},
 		// The mod's log is MelonLoader\Latest.log; MelonLoader\Logs keeps the logs of earlier runs.
 		{"Open the &logs folder (the mod's log is Latest.log)", func() {

@@ -14,13 +14,14 @@ import (
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/preview"
 )
 
-// The beat tick editor: the mod's Custom Beat Tick Sound, laid out like a DAW's metronome settings. It edits
-// UserData\YargAccessBeatTicks.txt in the game folder, which the mod reads when Beat Tick Sound is Custom and the
-// chart preview reads for the same setting.
+// The beat tick editor: the mod's Beat Tick Sound profiles, laid out like a DAW's metronome settings. Each profile is
+// a file in UserData\YargAccessBeatTicks in the game folder (its WAV samples in UserData\YargAccessBeatSamples\<name>),
+// which the mod lists after its stock sounds and the chart preview reads for the same setting.
 
 // Same order as cuesynth.BeatWaves.
 var beatWaveLabels = []string{"Sine", "Triangle", "Square", "Sine/Square", "Sawtooth", "Noise", "Woodblock"}
 
+// beatPresets are the templates: every sound the launcher can start a profile from. The first five are the mod's stock sounds.
 var beatPresets = []struct{ id, label string }{
 	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"}, {"reaper", "Reaper-style click"}, {"analog", "Mechanical metronome"}, {"analogyamaha", "Mechanical metronome (Yamaha-style)"}, {"xg", "XG-style metronome"}, {"gs", "GS-style metronome"},
 }
@@ -53,6 +54,12 @@ type beatEditor struct {
 	p       *cuesynth.BeatProfile
 	saved   string
 
+	// name is the profile being edited; names are all the profiles, as the Profile list shows them.
+	name    string
+	names   []string
+	loading bool
+	profile *walk.ComboBox
+
 	preset                   *walk.ComboBox
 	wave, envelope           *walk.ComboBox
 	length, volume, relative *walk.NumberEdit
@@ -64,29 +71,49 @@ type beatEditor struct {
 	list                     *ReportList
 }
 
-// ensureBeatFile makes the custom file if there is none (from the Square click preset), and says whether it did.
-func ensureBeatFile(gameDir string) (created bool, err error) {
-	if _, e := os.Stat(cuesynth.BeatFilePath(gameDir)); e == nil {
-		return false, nil
-	}
-	return true, cuesynth.BeatPreset("square").Save(gameDir)
-}
-
-// openBeatFolder opens the folder of the custom file, making the file first so there is something to edit.
+// openBeatFolder opens the folder of the profile files, making it first so there is a folder to open.
 func (w *MainWindow) openBeatFolder() {
-	gameDir := w.cfg.ResolvedGameDir()
-	if created, err := ensureBeatFile(gameDir); err != nil {
-		errorBox(w, "Cannot make the beat tick file: "+err.Error(), "Beat tick file")
+	folder := cuesynth.BeatProfileFolder(w.cfg.ResolvedGameDir())
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		errorBox(w, "Cannot make the beat tick folder: "+err.Error(), "Beat tick profiles")
 		return
-	} else if created {
-		w.announce("Made the beat tick file from the Square click sound.", false)
 	}
-	w.OpenFolder(filepath.Dir(cuesynth.BeatFilePath(gameDir)))
+	w.OpenFolder(folder)
 }
 
 func (w *MainWindow) openBeatEditor() {
 	e := &beatEditor{w: w, gameDir: w.cfg.ResolvedGameDir()}
-	e.p = cuesynth.LoadBeatProfile(e.gameDir, "custom")
+	// The single file of the first builds becomes the profile Custom, as the mod does when it starts.
+	if len(cuesynth.ListBeatProfiles(e.gameDir)) == 0 {
+		if err := cuesynth.MigrateLegacyBeatFile(e.gameDir); err != nil {
+			errorBox(w, "Cannot move the old beat tick file to a profile: "+err.Error(), "Beat tick editor")
+		}
+	}
+	e.names = cuesynth.ListBeatProfiles(e.gameDir)
+	if len(e.names) == 0 {
+		// The first profile: the stock sounds cannot be edited, so start from one.
+		name, from, ok := e.askProfile("Make your first beat tick profile", false, false)
+		if !ok {
+			return
+		}
+		if from == nil {
+			return
+		}
+		from.Name = name
+		if err := from.Save(e.gameDir); err != nil {
+			errorBox(w, "Cannot save the profile: "+err.Error(), "Beat tick editor")
+			return
+		}
+		e.names = cuesynth.ListBeatProfiles(e.gameDir)
+	}
+	e.name = e.names[0]
+	for _, n := range e.names {
+		if n == "Custom" {
+			e.name = n
+		}
+	}
+	e.p = cuesynth.LoadBeatProfile(e.gameDir, cuesynth.BeatFilePrefix+e.name)
+	e.p.Name = e.name
 	e.saved = e.p.Describe()
 	e.run()
 }
@@ -109,8 +136,8 @@ func (e *beatEditor) run() {
 	e.dlg = dlg
 	dlg.SetTitle("Beat tick editor")
 	dlg.SetLayout(vbox(8, 8))
-	wrapLabel(dlg, "These are the mod's Custom Beat Tick Sound. Save, then in the game set Beat Tick Sound to Custom (if it already "+
-		"is, pick another sound and then Custom again). The chart preview plays the same sound. The first tick of a bar is tick A.")
+	wrapLabel(dlg, "Each profile is a Beat Tick Sound of your own. Save, then in the game pick it in Beat Tick Sound, after the stock sounds; "+
+		"a new profile shows when the game next starts. The chart preview plays the same sound. The first tick of a bar is tick A.")
 
 	cols := row(dlg)
 	left := must(walk.NewComposite(cols))
@@ -120,15 +147,23 @@ func (e *beatEditor) run() {
 	cols.Layout().(*walk.BoxLayout).SetStretchFactor(left, 1)
 	cols.Layout().(*walk.BoxLayout).SetStretchFactor(right, 1)
 
-	// Left: the sound.
+	// Left: the profile, then its sound.
 	r := row(left)
+	e.profile = dropDown(r, "Profile:", e.names)
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.profile, 1)
+	e.profile.CurrentIndexChanged().Attach(e.onProfileChosen)
+	button(r, "&New profile...", e.onNewProfile)
+	button(r, "Rena&me...", e.onRenameProfile)
+	button(r, "&Delete profile", e.onDeleteProfile)
+
+	r = row(left)
 	var presetLabels []string
 	for _, p := range beatPresets {
 		presetLabels = append(presetLabels, p.label)
 	}
-	e.preset = dropDown(r, "Preset:", presetLabels)
+	e.preset = dropDown(r, "Template:", presetLabels)
 	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.preset, 1)
-	button(r, "&Load preset", e.onPreset)
+	button(r, "&Load template", e.onPreset)
 
 	r = row(left)
 	e.wave = dropDown(r, "Waveform:", beatWaveLabels)
@@ -239,8 +274,9 @@ func (e *beatEditor) run() {
 	enterActivates(dlg, nil)
 
 	e.fill(e.p)
+	e.selectProfile(e.name)
 	dlg.SetMinMaxSize(walk.Size{Width: 960, Height: 640}, walk.Size{})
-	dlg.Starting().Attach(func() { e.preset.SetFocus() })
+	dlg.Starting().Attach(func() { e.profile.SetFocus() })
 	dlg.Run()
 }
 
@@ -301,6 +337,7 @@ func (e *beatEditor) showTick(i int) {
 // collect is the profile as the controls show it.
 func (e *beatEditor) collect() *cuesynth.BeatProfile {
 	p := e.p.Clone()
+	p.Name = e.name
 	if i := e.wave.CurrentIndex(); i >= 0 && i < len(cuesynth.BeatWaves) {
 		p.Wave = cuesynth.BeatWaves[i]
 	}
@@ -347,20 +384,20 @@ func (e *beatEditor) onPreset() {
 	if i < 0 {
 		return
 	}
-	// A preset is a sound: it keeps the patterns.
+	// A template is a sound: it keeps the patterns.
 	cur := e.collect()
 	np := cuesynth.BeatPreset(beatPresets[i].id)
 	cur.Wave, cur.Envelope, cur.LengthMs, cur.VolumeDb, cur.RelativeDb, cur.Ticks = np.Wave, np.Envelope, np.LengthMs, np.VolumeDb, np.RelativeDb, np.Ticks
 	cur.Gain, cur.HasGain = np.Gain, np.HasGain
-	// A preset that has patterns of its own (the Logic-style click, the Mechanical metronome) brings them.
+	// A template that has patterns of its own (the Logic-style click, the Mechanical metronome) brings them.
 	withPatterns := len(np.Signatures) > 0 || np.Default.Letters != "ABBB"
 	if withPatterns {
 		cur.Default, cur.Signatures = np.Default, np.Signatures
 	}
 	e.fill(cur)
-	msg := "Loaded the " + beatPresets[i].label + " sound."
+	msg := "Loaded the " + beatPresets[i].label + " sound. Save to keep it in the profile " + e.name + "."
 	if withPatterns {
-		msg = "Loaded the " + beatPresets[i].label + " sound and its patterns."
+		msg = "Loaded the " + beatPresets[i].label + " sound and its patterns. Save to keep them in the profile " + e.name + "."
 	}
 	e.w.announce(msg, true)
 }
@@ -505,7 +542,8 @@ func (e *beatEditor) browseSample(i int) {
 	if err != nil || !ok {
 		return
 	}
-	folder := cuesynth.BeatSampleFolder(e.gameDir)
+	// A profile's samples are in a folder of its name, so a profile and its samples can be shared together.
+	folder := filepath.Join(cuesynth.BeatSampleFolder(e.gameDir), e.name)
 	base := filepath.Base(dlg.FilePath)
 	if filepath.Clean(filepath.Dir(dlg.FilePath)) != filepath.Clean(folder) {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -710,10 +748,208 @@ func (e *beatEditor) onPlay() {
 func (e *beatEditor) onSave() {
 	p := e.collect()
 	if err := p.Save(e.gameDir); err != nil {
-		errorBox(e.dlg, "Cannot save the beat tick file: "+err.Error(), "Beat tick editor")
+		errorBox(e.dlg, "Cannot save the beat tick profile: "+err.Error(), "Beat tick editor")
 		return
 	}
 	e.p = p
 	e.saved = p.Describe()
-	e.w.announce("Saved. In the game, set Beat Tick Sound to Custom; if it already is, pick another sound and then Custom again.", true)
+	e.w.announce("Saved "+e.name+". In the game, pick it in Beat Tick Sound; a new profile shows when the game next starts.", true)
+}
+
+// ---- profiles ----
+
+// selectProfile shows name as the chosen profile of the Profile list, without acting on the change.
+func (e *beatEditor) selectProfile(name string) {
+	e.loading = true
+	defer func() { e.loading = false }()
+	e.names = cuesynth.ListBeatProfiles(e.gameDir)
+	_ = e.profile.SetModel(e.names)
+	for i, n := range e.names {
+		if n == name {
+			e.profile.SetCurrentIndex(i)
+		}
+	}
+}
+
+func (e *beatEditor) dirty() bool { return e.collect().Describe() != e.saved }
+
+// openProfile shows a profile's file in the controls.
+func (e *beatEditor) openProfile(name string) {
+	p := cuesynth.LoadBeatProfile(e.gameDir, cuesynth.BeatFilePrefix+name)
+	e.name = name
+	p.Name = name
+	e.fill(p)
+	e.saved = e.collect().Describe()
+	e.selectProfile(name)
+}
+
+func (e *beatEditor) onProfileChosen() {
+	if e.loading {
+		return
+	}
+	i := e.profile.CurrentIndex()
+	if i < 0 || i >= len(e.names) || e.names[i] == e.name {
+		return
+	}
+	if e.dirty() && !confirm(e.dlg, "Switch to another profile without saving your changes to "+e.name+"?", "Beat tick editor", walk.MsgBoxIconQuestion) {
+		e.selectProfile(e.name)
+		return
+	}
+	e.openProfile(e.names[i])
+	e.w.announce("Editing "+e.name+".", true)
+}
+
+// askProfile asks for a name, and for what the profile starts from: the current settings (when there are any to copy) or
+// one of the templates. With rename set it asks for the name only, and from is nil.
+func (e *beatEditor) askProfile(title string, allowCurrent, rename bool) (name string, from *cuesynth.BeatProfile, ok bool) {
+	owner := walk.Form(e.dlg)
+	if e.dlg == nil {
+		owner = e.w
+	}
+	dlg := must(walk.NewDialog(owner))
+	dlg.SetTitle(title)
+	dlg.SetLayout(vbox(8, 8))
+	r := row(dlg)
+	label(r, "Name:")
+	edit := must(walk.NewLineEdit(r))
+	edit.SetMaxLength(64)
+	name0 := "Name"
+	if rename {
+		name0 = "New name"
+		edit.SetText(e.name)
+	}
+	edit.Accessibility().SetName(name0)
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(edit, 1)
+	var starts []string
+	var combo *walk.ComboBox
+	if !rename {
+		if allowCurrent {
+			starts = append(starts, "The current settings")
+		}
+		for _, t := range beatPresets {
+			starts = append(starts, "Template: "+t.label)
+		}
+		r = row(dlg)
+		combo = dropDown(r, "Start from:", starts)
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(combo, 1)
+		if !allowCurrent {
+			// The first profile starts from the Click sound unless there is a reason not to.
+			for i, t := range beatPresets {
+				if t.id == "click" {
+					combo.SetCurrentIndex(i)
+				}
+			}
+		}
+	}
+	accept := func() {
+		n := strings.TrimSpace(edit.Text())
+		if !cuesynth.ValidBeatProfileName(n) {
+			errorBox(dlg, "A profile name can have letters, digits, spaces and most punctuation, but not any of \\ / : * ? \" < > | and not ..", title)
+			return
+		}
+		for _, have := range cuesynth.ListBeatProfiles(e.gameDir) {
+			if strings.EqualFold(have, n) && !(rename && have == e.name) {
+				errorBox(dlg, "There is already a profile called "+have+".", title)
+				return
+			}
+		}
+		name = n
+		if combo != nil {
+			k := combo.CurrentIndex()
+			if allowCurrent {
+				k--
+			}
+			if k < 0 {
+				from = e.collect()
+			} else if k < len(beatPresets) {
+				from = cuesynth.BeatPreset(beatPresets[k].id)
+			}
+		}
+		ok = true
+		dlg.Accept()
+	}
+	b := row(dlg)
+	okBtn := button(b, "OK", accept)
+	hspacer(b)
+	cancel := button(b, "Cancel", func() { dlg.Cancel() })
+	dlg.SetDefaultButton(okBtn)
+	dlg.SetCancelButton(cancel)
+	dlg.Starting().Attach(func() { edit.SetFocus() })
+	dlg.Run()
+	if from != nil {
+		from = from.Clone()
+	}
+	return
+}
+
+func (e *beatEditor) onNewProfile() {
+	name, from, ok := e.askProfile("New beat tick profile", true, false)
+	if !ok {
+		return
+	}
+	// A new profile from a template drops what is unsaved in this one, so ask first; from the current settings it carries it along.
+	if e.dirty() && !e.copiesCurrent(from) &&
+		!confirm(e.dlg, "Start the new profile without saving your changes to "+e.name+"?", "Beat tick editor", walk.MsgBoxIconQuestion) {
+		return
+	}
+	if from == nil {
+		return
+	}
+	from.Name = name
+	if err := from.Save(e.gameDir); err != nil {
+		errorBox(e.dlg, "Cannot save the profile: "+err.Error(), "Beat tick editor")
+		return
+	}
+	e.openProfile(name)
+	e.w.announce("Made the profile "+name+".", true)
+}
+
+// copiesCurrent says whether a new profile was started from the controls as they are (a copy of the profile being edited).
+func (e *beatEditor) copiesCurrent(from *cuesynth.BeatProfile) bool {
+	return from != nil && from.Describe() == e.collect().Describe()
+}
+
+func (e *beatEditor) onRenameProfile() {
+	name, _, ok := e.askProfile("Rename the profile "+e.name, false, true)
+	if !ok || name == e.name {
+		return
+	}
+	old := e.name
+	if err := os.Rename(cuesynth.BeatProfilePath(e.gameDir, old), cuesynth.BeatProfilePath(e.gameDir, name)); err != nil {
+		// Not saved yet is fine: only the name changes.
+		if !os.IsNotExist(err) {
+			errorBox(e.dlg, "Cannot rename the profile: "+err.Error(), "Beat tick editor")
+			return
+		}
+	}
+	samples := cuesynth.BeatSampleFolder(e.gameDir)
+	if _, err := os.Stat(filepath.Join(samples, old)); err == nil {
+		if err := os.Rename(filepath.Join(samples, old), filepath.Join(samples, name)); err != nil {
+			errorBox(e.dlg, "The profile is renamed, but its samples folder could not be: "+err.Error(), "Beat tick editor")
+		}
+	}
+	e.name = name
+	e.selectProfile(name)
+	e.w.announce(old+" is now called "+name+". A game setting that used the old name needs to be picked again.", true)
+}
+
+func (e *beatEditor) onDeleteProfile() {
+	if !confirm(e.dlg, "Delete the profile "+e.name+"? Its file is removed; its samples folder is kept.", "Delete profile", walk.MsgBoxIconWarning) {
+		return
+	}
+	if err := cuesynth.DeleteBeatProfile(e.gameDir, e.name); err != nil && !os.IsNotExist(err) {
+		errorBox(e.dlg, "Cannot delete the profile: "+err.Error(), "Delete profile")
+		return
+	}
+	gone := e.name
+	rest := cuesynth.ListBeatProfiles(e.gameDir)
+	if len(rest) == 0 {
+		// A profile list that is empty has nothing to edit: close, with nothing left unsaved to ask about.
+		e.saved = e.collect().Describe()
+		e.w.announce("Deleted the profile "+gone+". There are no profiles left.", true)
+		e.dlg.Cancel()
+		return
+	}
+	e.openProfile(rest[0])
+	e.w.announce("Deleted the profile "+gone+". Editing "+e.name+".", true)
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -13,15 +14,21 @@ import (
 // This is the mod's Audio/BeatSound.cs: what Beat Ticks sound like and which tick plays on which count.
 // Four ticks, A to D, share one waveform and one length (as in a DAW's metronome settings); each is a
 // frequency or a WAV sample. B, C and D sit RelativeDb under A. A pattern of letters for each time signature,
-// with a multiplier, says which tick plays on each count. The mod's Beat Tick Sound setting picks a preset or
-// Custom, which reads UserData\YargAccessBeatTicks.txt; the launcher's editor writes the same file. Change
-// this and the mod's BeatSound.cs together.
+// with a multiplier, says which tick plays on each count. The mod's Beat Tick Sound setting picks one of a few stock
+// sounds or a profile, a file in UserData\YargAccessBeatTicks; the launcher's editor writes the same files. The other
+// presets are templates here: a profile can be made from one. Change this and the mod's BeatSound.cs together.
 
 // BeatWaves are the waves a tick can have, as written in the file.
 var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
 
-// BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
-var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "analog", "analogyamaha", "xg", "gs", "custom"}
+// BeatStockIDs are the sounds built into the mod, as the setting saves them.
+var BeatStockIDs = []string{"woodblock", "click", "hihat", "square", "analog"}
+
+// BeatTemplateIDs are every sound BeatPreset knows: the stock ones, and the ones a profile can only be made from.
+var BeatTemplateIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "analog", "analogyamaha", "xg", "gs"}
+
+// BeatFilePrefix starts the setting's value for a profile file, as in "file:Marimba click".
+const BeatFilePrefix = "file:"
 
 const (
 	beatMinLength   = 2.0
@@ -32,6 +39,7 @@ const (
 	beatMaxRelative = 6.0
 	beatMaxSampleS  = 2
 	beatFileName    = "YargAccessBeatTicks.txt"
+	beatProfileDir  = "YargAccessBeatTicks"
 	beatSampleDir   = "YargAccessBeatSamples"
 )
 
@@ -86,27 +94,87 @@ type BeatProfile struct {
 	HasGain    [4]bool
 	Default    BeatPattern
 	Signatures []SigPattern
+	// Name is the profile's name when it came from a file; its samples are in the folder of that name.
+	Name string
 
 	sounds    [4]*Sound
 	soundsDir string
 	built     bool
 }
 
-// BeatFilePath is the game's custom beat tick file.
-func BeatFilePath(gameDir string) string {
+// BeatProfileFolder is the folder of the profile files, one file for each sound the player made.
+func BeatProfileFolder(gameDir string) string {
+	return filepath.Join(gameDir, "UserData", beatProfileDir)
+}
+
+// BeatProfilePath is the file of the profile with this name.
+func BeatProfilePath(gameDir, name string) string {
+	return filepath.Join(BeatProfileFolder(gameDir), name+".txt")
+}
+
+// ValidBeatProfileName says whether a name can be a profile file's name.
+func ValidBeatProfileName(name string) bool {
+	if name == "" || name != strings.TrimSpace(name) || len(name) > 64 || strings.Contains(name, "..") || strings.HasSuffix(name, ".") {
+		return false
+	}
+	return !strings.ContainsAny(name, "\\/:*?\"<>|") && !strings.ContainsFunc(name, func(r rune) bool { return r < 32 })
+}
+
+// ListBeatProfiles are the names of the profile files, in order.
+func ListBeatProfiles(gameDir string) []string {
+	entries, _ := os.ReadDir(BeatProfileFolder(gameDir))
+	var names []string
+	for _, e := range entries {
+		n, ok := strings.CutSuffix(e.Name(), ".txt")
+		if ok && !e.IsDir() && ValidBeatProfileName(n) {
+			names = append(names, n)
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	return names
+}
+
+// DeleteBeatProfile removes a profile's file (its samples folder stays).
+func DeleteBeatProfile(gameDir, name string) error {
+	if !ValidBeatProfileName(name) {
+		return fmt.Errorf("not a profile name: %q", name)
+	}
+	return os.Remove(BeatProfilePath(gameDir, name))
+}
+
+// MigrateLegacyBeatFile makes the profile Custom of the single file from the first builds, as the mod does when it
+// starts, unless there is already a profile by that name or no such file. The old file stays where it is.
+func MigrateLegacyBeatFile(gameDir string) error {
+	raw, err := os.ReadFile(beatLegacyPath(gameDir))
+	if err != nil {
+		return nil
+	}
+	if _, err := os.Stat(BeatProfilePath(gameDir, "Custom")); err == nil {
+		return nil
+	}
+	p := ParseBeatProfile(decodeUTF8Sig(raw))
+	p.Name = "Custom"
+	return p.Save(gameDir)
+}
+
+// beatLegacyPath is the single custom file from before there were profiles.
+func beatLegacyPath(gameDir string) string {
 	return filepath.Join(gameDir, "UserData", beatFileName)
 }
 
-// BeatSampleDir is the folder of the custom ticks' WAV files.
+// BeatSampleFolder is the folder of the profiles' WAV files: each profile's are in a folder of its name.
 func BeatSampleFolder(gameDir string) string {
 	return filepath.Join(gameDir, "UserData", beatSampleDir)
 }
 
-// BeatPreset is one of the built-in sounds: "woodblock" (anything unknown too), "click", "hihat", "beep" or "square".
+// BeatPreset is one of the sounds (BeatTemplateIDs): the stock ones, and the templates. Anything unknown is "woodblock".
 func BeatPreset(id string) *BeatProfile {
 	switch id {
 	case "click":
-		return makeBeat("sine", 12, -6, 1600, 1000, 1300, 800, "decay")
+		// The classic studio and stage click: a very short, barely tonal sine (Reaper's own frequencies).
+		p := makeBeat("sine", 4, -6, 1760, 880, 660, 440)
+		p.VolumeDb = -6
+		return p
 	case "hihat":
 		return makeBeat("noise", 25, -6, 9000, 7000, 8000, 6000, "decay")
 	case "beep":
@@ -198,17 +266,27 @@ func (p *BeatProfile) Clone() *BeatProfile {
 	return &c
 }
 
-// LoadBeatProfile is the profile the mod would use for the saved Beat Tick Sound: a preset, or for "custom" the
-// file (the Square click preset when there is none or it cannot be read).
+// LoadBeatProfile is the profile the mod would use for the saved Beat Tick Sound: a stock sound, or "file:Name" for the
+// profile file of that name (Woodblock when there is none or it cannot be read). A sound the mod has since retired is
+// still a template here, and the old "custom" is the profile Custom, or failing that the old single file.
 func LoadBeatProfile(gameDir, id string) *BeatProfile {
-	if id != "custom" {
+	name, isFile := strings.CutPrefix(id, BeatFilePrefix)
+	if id == "custom" {
+		name, isFile = "Custom", true
+	}
+	if !isFile {
 		return BeatPreset(id)
 	}
-	raw, err := os.ReadFile(BeatFilePath(gameDir))
-	if err != nil {
-		return BeatPreset("square")
+	raw, err := os.ReadFile(BeatProfilePath(gameDir, name))
+	if err != nil && id == "custom" {
+		raw, err = os.ReadFile(beatLegacyPath(gameDir))
 	}
-	return ParseBeatProfile(decodeUTF8Sig(raw))
+	if err != nil || !ValidBeatProfileName(name) {
+		return BeatPreset("woodblock")
+	}
+	p := ParseBeatProfile(decodeUTF8Sig(raw))
+	p.Name = name
+	return p
 }
 
 func clampBeat(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
@@ -413,7 +491,7 @@ func BeatMultiplierText(m float64) string {
 // Describe is the file's text, with the same header the mod writes.
 func (p *BeatProfile) Describe() string {
 	var sb strings.Builder
-	sb.WriteString("# YargAccess beat ticks. Used when Beat Tick Sound is Custom. Lines starting with # are ignored.\n")
+	sb.WriteString("# YargAccess beat ticks. Pick it in the game's Beat Tick Sound. Lines starting with # are ignored.\n")
 	sb.WriteString(fmt.Sprintf("# wave: sine, triangle, square, sinesquare (half sine, half square), saw, noise or woodblock. length: milliseconds, %s to %s.\n", BeatNumber(beatMinLength), BeatNumber(beatMaxLength)))
 	sb.WriteString("# envelope: flat holds the level for the whole length, decay dies away (noise and woodblock always decay).\n")
 	sb.WriteString("# gain B, gain C or gain D (optional): that tick's own decibels under A, instead of relative.\n")
@@ -451,9 +529,12 @@ func (p *BeatProfile) Describe() string {
 	return sb.String()
 }
 
-// Save writes the profile to the game's custom file, making UserData if it is not there.
+// Save writes the profile to its file in the profile folder, making the folders if they are not there.
 func (p *BeatProfile) Save(gameDir string) error {
-	path := BeatFilePath(gameDir)
+	if !ValidBeatProfileName(p.Name) {
+		return fmt.Errorf("not a profile name: %q", p.Name)
+	}
+	path := BeatProfilePath(gameDir, p.Name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -544,10 +625,21 @@ func tickSeed(i int) int64 {
 	return int64(63 + i)
 }
 
+// samplePath is a sample in the profile's own folder of samples, or failing that in the shared one the single file used.
+func (p *BeatProfile) samplePath(sampleDir, sample string) string {
+	if p.Name != "" {
+		own := filepath.Join(sampleDir, p.Name, sample)
+		if _, err := os.Stat(own); err == nil {
+			return own
+		}
+	}
+	return filepath.Join(sampleDir, sample)
+}
+
 func (p *BeatProfile) render(i int, peak float64, sampleDir string) []float64 {
 	t := p.Ticks[i]
 	if t.Sample != "" && sampleDir != "" {
-		if d := readBeatWav(filepath.Join(sampleDir, t.Sample), peak); d != nil {
+		if d := readBeatWav(p.samplePath(sampleDir, t.Sample), peak); d != nil {
 			return d
 		}
 	}

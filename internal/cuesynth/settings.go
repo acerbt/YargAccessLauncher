@@ -26,7 +26,7 @@ type Settings struct {
 	Tempo *chartfile.TempoMap
 	// BeatTicks is Beat Ticks (on by default) and BeatBySignature Beat Tick Interval: Time signature based.
 	BeatTicks, BeatBySignature bool
-	// Beat is the saved Beat Tick Sound (a preset, or the custom file) and BeatSampleDir the folder of its WAV files.
+	// Beat is the saved Beat Tick Sound (a stock sound, or a profile file) and BeatSampleDir the folder of its WAV files.
 	Beat          *BeatProfile
 	BeatSampleDir string
 	// FollowSongKey is Note Sound Key: Follow the song's key, not the same key for every song (A minor).

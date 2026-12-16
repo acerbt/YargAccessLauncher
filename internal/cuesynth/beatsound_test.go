@@ -106,13 +106,17 @@ func TestBeatFileRoundTrip(t *testing.T) {
 		t.Fatal("remove")
 	}
 	dir := t.TempDir()
+	if err := p.Save(dir); err == nil {
+		t.Fatal("a profile with no name cannot be saved")
+	}
+	p.Name = "My sound"
 	if err := p.Save(dir); err != nil {
 		t.Fatal(err)
 	}
 	if s := ReadSettings(dir); s.Beat.Wave != "woodblock" {
 		t.Fatal("no setting: the woodblock")
 	}
-	writeCfg(t, dir, "[YargAccess]\nBeatTickSound = \"custom\"\n")
+	writeCfg(t, dir, "[YargAccess]\nBeatTickSound = \"file:My sound\"\n")
 	if s := ReadSettings(dir); s.Beat.Wave != "sinesquare" || s.BeatSampleDir != filepath.Join(dir, "UserData", "YargAccessBeatSamples") {
 		t.Fatalf("%+v", s.Beat)
 	}
@@ -147,10 +151,7 @@ func peakOf(d []float64) float64 {
 }
 
 func TestBeatSoundsLevelsAndWaves(t *testing.T) {
-	for _, id := range BeatSoundIDs {
-		if id == "custom" {
-			continue
-		}
+	for _, id := range BeatTemplateIDs {
 		p := BeatPreset(id)
 		s := p.Sounds("")
 		gain := math.Pow(10, p.GainOf(1)/20)
@@ -285,8 +286,8 @@ func TestFlatEnvelopeHoldsItsLevel(t *testing.T) {
 	if math.Abs(flat[0]) > 0.01 || math.Abs(flat[len(flat)-1]) > 0.01 {
 		t.Fatal("ends", flat[0], flat[len(flat)-1])
 	}
-	// Presets: the plain ones are flat; Click, as Logic's, decays.
-	if BeatPreset("square").Envelope != "flat" || BeatPreset("beep").Envelope != "flat" || BeatPreset("click").Envelope != "decay" {
+	// Presets: the plain ones, and Click, are flat; the Logic-style one decays.
+	if BeatPreset("square").Envelope != "flat" || BeatPreset("beep").Envelope != "flat" || BeatPreset("click").Envelope != "flat" || BeatPreset("logic").Envelope != "decay" {
 		t.Fatal("preset envelopes")
 	}
 	if ParseBeatProfile("envelope decay").Envelope != "decay" || ParseBeatProfile("envelope bogus").Envelope != "flat" {
@@ -508,5 +509,66 @@ func TestNoiseSharpness(t *testing.T) {
 	}
 	if peakiness(s[1].Samples) <= peakiness(s[0].Samples) {
 		t.Fatal(peakiness(s[0].Samples), peakiness(s[1].Samples))
+	}
+}
+
+func TestBeatProfilesFolder(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{"", " x", "a/b", "a\\b", "..", "a..b", "x.", "a:b", "a*", "a?b", "a\"b"} {
+		if ValidBeatProfileName(bad) {
+			t.Fatalf("%q", bad)
+		}
+	}
+	for _, id := range []string{"gs", "xg", "reaper"} {
+		p := BeatPreset(id)
+		p.Name = "T " + id
+		if err := p.Save(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := ListBeatProfiles(dir)
+	if len(names) != 3 || names[0] != "T gs" || names[2] != "T xg" {
+		t.Fatalf("%v", names)
+	}
+	got := LoadBeatProfile(dir, BeatFilePrefix+"T xg")
+	if got.Name != "T xg" || got.Describe() != func() string { p := BeatPreset("xg"); p.Name = "T xg"; return p.Describe() }() {
+		t.Fatal("round trip")
+	}
+	if LoadBeatProfile(dir, BeatFilePrefix+"nope").Wave != "woodblock" || LoadBeatProfile(dir, BeatFilePrefix+"../x").Wave != "woodblock" {
+		t.Fatal("missing or unsafe falls back to the woodblock")
+	}
+	if err := DeleteBeatProfile(dir, "T gs"); err != nil || len(ListBeatProfiles(dir)) != 2 {
+		t.Fatal("delete")
+	}
+	if DeleteBeatProfile(dir, "../x") == nil {
+		t.Fatal("unsafe delete")
+	}
+	// The single file of the first builds is the profile Custom until there is one by that name.
+	if err := os.WriteFile(filepath.Join(dir, "UserData", "YargAccessBeatTicks.txt"), []byte(BeatPreset("hihat").Describe()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if LoadBeatProfile(dir, "custom").Wave != "noise" {
+		t.Fatal("legacy file")
+	}
+	if p := BeatPreset("click"); p.Wave != "sine" || p.Ticks[0].Hz != 1760 {
+		t.Fatal("click")
+	}
+}
+
+func TestBeatProfileSamplesFolder(t *testing.T) {
+	dir := t.TempDir()
+	p := BeatPreset("woodblock")
+	p.Name = "Mine"
+	if got := p.samplePath(dir, "a.wav"); got != filepath.Join(dir, "a.wav") {
+		t.Fatal(got)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "Mine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Mine", "a.wav"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.samplePath(dir, "a.wav"); got != filepath.Join(dir, "Mine", "a.wav") {
+		t.Fatal(got)
 	}
 }
