@@ -341,7 +341,7 @@ func TestReaperStyle(t *testing.T) {
 
 func TestAnalogTick(t *testing.T) {
 	p := BeatPreset("analog")
-	if p.Default.Letters != "ABCB" || p.Ticks[0].Analog == nil || p.Ticks[0].Analog.BellHz != 880 || p.Ticks[1].Analog.BellHz != 0 {
+	if p.Default.Letters != "ABCB" || p.Ticks[0].Analog == nil || p.Ticks[0].Analog.BellHz != 1046.5 || p.Ticks[1].Analog.BellHz != 0 {
 		t.Fatalf("%+v", p.Ticks)
 	}
 	s := p.Sounds("")
@@ -371,7 +371,7 @@ func TestAnalogTick(t *testing.T) {
 	// A clone does not share its analog settings.
 	c := p.Clone()
 	c.Ticks[0].Analog.BellHz = 1
-	if p.Ticks[0].Analog.BellHz != 880 {
+	if p.Ticks[0].Analog.BellHz != 1046.5 {
 		t.Fatal("shared")
 	}
 }
@@ -394,5 +394,14 @@ func TestAnalogIsNoise(t *testing.T) {
 	}
 	if e == 0 || ac/e > 0.6 {
 		t.Fatal("tonal", ac/e)
+	}
+}
+
+func TestRolandAndYamahaBells(t *testing.T) {
+	if BeatPreset("analog").Ticks[0].Analog.BellHz != 1046.5 || BeatPreset("analogyamaha").Ticks[0].Analog.BellHz != 739.99 {
+		t.Fatal("bells")
+	}
+	if BeatPreset("analogyamaha").Default.Letters != "ABCB" || BeatPreset("analogyamaha").Ticks[1].Analog.BellHz != 0 {
+		t.Fatal("yamaha")
 	}
 }

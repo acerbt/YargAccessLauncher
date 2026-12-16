@@ -21,7 +21,7 @@ import (
 var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
 
 // BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
-var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "analog", "custom"}
+var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "analog", "analogyamaha", "custom"}
 
 const (
 	beatMinLength   = 2.0
@@ -112,16 +112,9 @@ func BeatPreset(id string) *BeatProfile {
 		p.VolumeDb = -12
 		return p
 	case "analog":
-		// A pendulum metronome: A is a tick with a bell on it, B a tock a little lower, C a tick, D a softer tick with a
-		// bell for a division. The pattern alternates tick and tock.
-		p := makeBeat("woodblock", 20, -3, 2400, 1600, 2400, 3200)
-		for i, c := range []struct{ ms, hz float64 }{{12, 2400}, {12, 1600}, {12, 2400}, {8, 3200}} {
-			p.Ticks[i].Analog = NewBeatAnalog()
-			p.Ticks[i].Analog.ClickMs, p.Ticks[i].Analog.PitchHz = c.ms, c.hz
-		}
-		p.Ticks[0].Analog.BellHz, p.Ticks[0].Analog.BellMs, p.Ticks[0].Analog.BellDb = 880, 900, -8
-		p.Default = BeatPattern{"ABCB", 1}
-		return p
+		return mechanicalBeat(1046.5)
+	case "analogyamaha":
+		return mechanicalBeat(739.99)
 	case "logic":
 		// A short sine click in C minor: G on the first beat, C on the others, and E flat, a little stronger, on each
 		// group of three in 6/8, 9/8 and 12/8. D is the C an octave up, for a division.
@@ -133,6 +126,20 @@ func BeatPreset(id string) *BeatProfile {
 		return p
 	}
 	return makeBeat("woodblock", 20, -3.25, 1050, 700, 880, 525)
+}
+
+// mechanicalBeat is a pendulum metronome: A is a tick with a bell on it, B a tock a little lower, C a tick, D a softer tick
+// with a bell for a division. The pattern alternates tick and tock. The bell is C6 as on a Roland metronome (1046.5 Hz), or
+// F sharp 5 as on a Yamaha (739.99 Hz).
+func mechanicalBeat(bellHz float64) *BeatProfile {
+	p := makeBeat("woodblock", 20, -3, 2400, 1600, 2400, 3200)
+	for i, c := range []struct{ ms, hz float64 }{{12, 2400}, {12, 1600}, {12, 2400}, {8, 3200}} {
+		p.Ticks[i].Analog = NewBeatAnalog()
+		p.Ticks[i].Analog.ClickMs, p.Ticks[i].Analog.PitchHz = c.ms, c.hz
+	}
+	p.Ticks[0].Analog.BellHz, p.Ticks[0].Analog.BellMs, p.Ticks[0].Analog.BellDb = bellHz, 900, -8
+	p.Default = BeatPattern{"ABCB", 1}
+	return p
 }
 
 func makeBeat(wave string, ms, rel, a, b, c, d float64, envelope ...string) *BeatProfile {
