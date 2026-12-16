@@ -6,8 +6,27 @@ just before you need to hit it. Five-fret guitar and bass, drums, pro keys and v
 
 You don't have to set any of this up by hand. The YARG Access launcher installs YARG, MelonLoader,
 the mod and its speech files, keeps them up to date, and downloads songs for you. This read me
-covers both. The mod's code is in `MichaelJohann1/YargAccess` and the launcher's in
-`MichaelJohann1/YargAccessLauncher`.
+covers both. The mod's code is in `acerbt/YargAccess` and the launcher's in
+`acerbt/YargAccessLauncher`.
+
+## About this fork
+
+This is Acer's build of YargAccess (`acerbt/YargAccess`). It started as a fork of `MichaelJohann1/YargAccess`, which Michael Johann wrote, at version 0.1.10, and it is kept and released separately from there on. Its `acer-build` branch is the build: YargAccess 0.1.10 plus settings for how the cues are presented, and a key change editor. Its features, settings, documents and releases are its own, and may differ from the original's.
+
+What it adds, listed in full in the changelog:
+
+- Look-ahead Multiplier and Drums Look-ahead Multiplier, for a wider look-ahead window.
+- A hold's sound stops one look-ahead early, so its end is cued ahead of time like every other note (always on in Play What You Hear).
+- Hit Bar Cue, with a lane lead-in for every note.
+- A Sound Design page of advanced settings for the waveforms, decay, glide, taps and drums.
+- Bar, a Look-ahead choice for songs that change time signature, with Larger Bar Handling.
+- Accessibility Modifiers on the difficulty screen, with a per-song Call Length and Tone Key, and the key change editor (advanced) for setting where a song's note sounds change key.
+- Three accessibility settings that remove one barrier each from a guitar, bass or keys part: Reduced Note Frequency, No Simultaneous Notes and No Holds.
+- Drum Hit Bar Sounds and a Drum Hit Bar Cue (a lane lead-in for drums), with the Expert Plus kick split between the feet.
+- Beat Tick Interval, to tick on every count of the time signature, and Cue Loudness Balance, to even out how loud the pitched cues seem.
+- Options that 0.1.10 took away, back as settings with 0.1.10's behavior as the default: Note Sound Key (the same key for every song, or the song's own key), Held Note Sound (noise or tone), Beat Ticks, and a Look-ahead in milliseconds or as a note value.
+
+The launcher in `acerbt/YargAccessLauncher` installs and updates this build by default. If you use another launcher, open its Settings tab, enter `acerbt/YargAccess` in Mod GitHub repository, choose Save settings, then update the mod on the Game tab. To use Michael's original mod instead, enter `MichaelJohann1/YargAccess` there and update again.
 
 ## Using the launcher
 
@@ -103,10 +122,12 @@ makes, and Practice The Buttons. In any menu, F1 tells you the keys.
 
 ## Getting help
 
-If something doesn't work, or you're stuck, join [this Discord server](https://discord.gg/V8tvAN84Mr)
-and ask in the yarg-support channel.
+This is a fork with changes of its own, so please don't ask about it on the official mod's Discord server.
 
-You must attach the mod's log to your message. Without it, it is very difficult to help you.
+If something doesn't work, or you're stuck, email jacerbt@gmail.com. If it is a bug or a suggestion, open an
+issue on this repository: https://github.com/acerbt/YargAccess/issues
+
+You must attach the mod's log to your email or issue. Without it, it is very difficult to help you.
 
 ### Where the logs are
 
@@ -124,8 +145,7 @@ the game folder, which holds:
 2. Choose Open the logs folder on the launcher's Game tab.
 3. If you haven't started YARG since the problem, send `Latest.log`. If you have, open the `Logs`
    folder and send the file whose date and time match the game where it happened.
-4. In the yarg-support channel, attach the file to your message (the plus button next to the
-   message box, or drag the file in), and say what you were doing and what went wrong.
+4. Attach the file to your email, or to your issue on GitHub, and say what you were doing and what went wrong.
 
 ## Contributing
 
@@ -140,7 +160,9 @@ libraries. The licence text is in `LICENSE` in each repository. The extra permis
 licences of the parts they use are in `THIRD-PARTY-LICENSES.md`. YARG itself is a separate project
 by YARC, with its own licence.
 
-Copyright (C) 2026 Michael Johann
+Copyright (C) 2026 Michael Johann, for the original work.
+
+Modifications and additions Copyright (C) 2026 Acer (acerbt).
 
 ## Made with AI
 
@@ -155,5 +177,7 @@ Claude, Anthropic's AI model, wrote these with Claude Code:
 `LICENSE` is the GNU General Public License as published by the Free Software Foundation, unchanged;
 it was not written by AI.
 
-Michael Johann directs the work, plays and tests every change by ear with a screen reader, and
-decides what ships. There will be the odd mistake, so please report any you find on Discord.
+Michael Johann directed the original mod that this build started from, and tested it by ear with a
+screen reader. Acer (acerbt) directs the work on this build, decides what ships, and plays and tests
+every change by ear with a screen reader. There will be the odd mistake, so please report any you find
+by email to jacerbt@gmail.com or as an issue on this repository.

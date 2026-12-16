@@ -33,10 +33,10 @@
         },
         "info": {
           "0409": {
-            "CompanyName": "Michael Johann",
+            "CompanyName": "Michael Johann, Acer",
             "FileDescription": "YARG Access launcher",
             "FileVersion": "0.1.11.1",
-            "LegalCopyright": "Copyright (C) 2026 Michael Johann, GNU GPL v3 or later",
+            "LegalCopyright": "Copyright (C) 2026 Michael Johann (original work) and Acer, GNU GPL v3 or later",
             "ProductName": "YARG Access",
             "ProductVersion": "0.1.11.1",
             "OriginalFilename": "YargAccessLauncher.exe"

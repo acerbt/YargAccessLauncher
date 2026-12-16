@@ -2,11 +2,12 @@
 #
 #   tools\sync-mod-docs.ps1 [path to the mod repository]
 #
-# The mod repository defaults to the folder above this one (the launcher sits inside it). Writes
+# The mod repository (acerbt/YargAccess) defaults to a folder named YargAccess next to this repository. Writes
 # data\mod: CHANGELOG.md, LICENSE and THIRD-PARTY-LICENSES.md as they are, and README.md over the
 # launcher's own; the build embeds them.
 # Run it after any of them changes in the mod, then build.
-param([string]$Mod = "$PSScriptRoot\..\..")
+param([string]$Mod = "$PSScriptRoot\..\..\YargAccess")
+if (-not (Test-Path (Join-Path $Mod "README.md"))) { throw "No mod repository at $Mod. Pass the path of your clone of acerbt/YargAccess." }
 $ErrorActionPreference = "Stop"
 $out = "$PSScriptRoot\..\data\mod"
 New-Item -ItemType Directory -Force $out | Out-Null
