@@ -173,14 +173,14 @@ func Schedule(notes []*chartfile.Note, tempo *chartfile.TempoMap, settings *Sett
 	sparkle := func(n *chartfile.Note, at float64) {
 		if n.StarStart && sim.MakesReady(at) {
 			lastSpark = n.Time
-			add(newPlay(at, bank.SPStart, 0.0, 0.8*vol("spstart")*master))
+			add(newPlay(at, bank.At(n.Time).SPStart, 0.0, 0.8*vol("spstart")*master))
 			return
 		}
 		if n.Time-lastSpark < 0.15 {
 			return
 		}
 		lastSpark = n.Time
-		add(newPlay(at, bank.SPNote, 0.0, 0.8*vol("spnote")*master))
+		add(newPlay(at, bank.At(n.Time).SPNote, 0.0, 0.8*vol("spnote")*master))
 	}
 
 	sorted := append([]*event(nil), evs...)
@@ -211,18 +211,18 @@ func Schedule(notes []*chartfile.Note, tempo *chartfile.TempoMap, settings *Sett
 						continue
 					}
 					kindVol := 1.0
-					data := bank.Strike[f]
+					data := bank.At(e.note.Time).Strike[f]
 					switch e.kind {
 					case kindHammerOn:
-						data, kindVol = bank.Hammer[f], vol("hammeron")
+						data, kindVol = bank.At(e.note.Time).Hammer[f], vol("hammeron")
 					case kindPullOff:
-						data, kindVol = bank.Pull[f], vol("pulloff")
+						data, kindVol = bank.At(e.note.Time).Pull[f], vol("pulloff")
 					case kindTap:
-						data, kindVol = bank.Tap[f], vol("tap")
+						data, kindVol = bank.At(e.note.Time).Tap[f], vol("tap")
 					}
 					lastCue = append(lastCue, add(newPlay(cue, data, Pans[f], vol(FretIDs[f])*kindVol*master)))
 					if held {
-						add(newHold(cue, bank.Hold[f], Pans[f], vol(FretIDs[f])*master, holdStop))
+						add(newHold(cue, bank.At(e.note.Time).Hold[f], Pans[f], vol(FretIDs[f])*master, holdStop))
 					}
 				}
 				if e.note.Star {
@@ -237,7 +237,7 @@ func Schedule(notes []*chartfile.Note, tempo *chartfile.TempoMap, settings *Sett
 			sparkle(e.note, cue)
 		}
 		if !hasCall && e.gap >= lead(e.note.Time)+0.02 {
-			add(newPlay(cue, bank.RiserFor(lead(e.note.Time)), 0.0, 0.8*vol("sweep")*master))
+			add(newPlay(cue, bank.At(e.note.Time).RiserFor(lead(e.note.Time)), 0.0, 0.8*vol("sweep")*master))
 		}
 	}
 
@@ -437,14 +437,14 @@ func ScheduleProkeys(notes []*chartfile.KeyNote, settings *Settings, bank *Bank,
 		if n.Star {
 			if n.StarStart && sim.MakesReady(cue) {
 				lastSpark = n.Time
-				add(newPlay(cue, bank.SPStart, 0.0, 0.8*vol("spstart")*master))
+				add(newPlay(cue, bank.At(n.Time).SPStart, 0.0, 0.8*vol("spstart")*master))
 			} else if n.Time-lastSpark >= 0.15 {
 				lastSpark = n.Time
-				add(newPlay(cue, bank.SPNote, 0.0, 0.8*vol("spnote")*master))
+				add(newPlay(cue, bank.At(n.Time).SPNote, 0.0, 0.8*vol("spnote")*master))
 			}
 		}
 		if !gliss[i] && c == nil && gaps[i] >= lead(n.Time)+0.02 {
-			add(newPlay(cue, bank.RiserFor(lead(n.Time)), 0.0, 0.8*vol("sweep")*master))
+			add(newPlay(cue, bank.At(n.Time).RiserFor(lead(n.Time)), 0.0, 0.8*vol("sweep")*master))
 		}
 	}
 	for i, n := range ev {

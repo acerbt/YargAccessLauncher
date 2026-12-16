@@ -187,14 +187,19 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 		start = math.Max(0, first-1.5)
 	}
 
-	// Every song plays in A minor pentatonic, as the mod.
+	// The note sounds' key and held note sound follow the game's settings.
 	if opt.LookAhead > 0 {
 		settings.LookAheadMs, settings.DrumLookAheadMs = opt.LookAhead, opt.LookAhead
 		settings.LookAheadNote, settings.DrumLookAheadNote = "", ""
 	}
 	settings.Tempo = chart.Tempo
 	ahead := settings.Lead(first, drums)
-	bank := cuesynth.NewBank(9, true, ahead, drums)
+	// Note Sound Key: the same key for every song (A minor), or the song's own keys. Held Note Sound: Noise or Tone.
+	var keySegments []chartfile.KeySegment
+	if settings.FollowSongKey {
+		keySegments = chart.KeySegments
+	}
+	bank := cuesynth.NewKeyedBank(keySegments, ahead, drums, settings.ToneHolds)
 	end := lastEnd + 2.0
 	if drums {
 		end = last + 2.0
@@ -227,7 +232,7 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 		plays = cuesynth.ScheduleDrums(drumNotes, chart.DrumMode, settings, bank, calls, chart.DrumFills(difficulty),
 			cuesynth.DrumStarSim(drumNotes, chart.Tempo))
 	case prokeys:
-		plays = cuesynth.ScheduleProkeys(keyNotes, settings, bank, cuesynth.NewKeyBank(), calls,
+		plays = cuesynth.ScheduleProkeys(keyNotes, settings, bank, newKeyBank(settings), calls,
 			cuesynth.KeyStarSim(keyNotes, chart.Tempo))
 	default:
 		plays = cuesynth.Schedule(notes, chart.Tempo, settings, bank, calls, cuesynth.NoteStarSim(notes, chart.Tempo),
@@ -300,4 +305,12 @@ func Play(p *Prepared, gameDir string, songVolume float64) (*bass.Player, error)
 		return nil, err
 	}
 	return player, nil
+}
+
+// newKeyBank is the pro keys' sounds, with the held keys hissing or holding their pitch as Held Note Sound.
+func newKeyBank(settings *cuesynth.Settings) *cuesynth.KeyBank {
+	if settings.ToneHolds {
+		return cuesynth.NewToneKeyBank()
+	}
+	return cuesynth.NewKeyBank()
 }

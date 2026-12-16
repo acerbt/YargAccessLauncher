@@ -185,10 +185,10 @@ func ScheduleDrums(notes []*chartfile.DrumNote, mode string, settings *Settings,
 	star := func(n *chartfile.DrumNote, cue float64) {
 		if n.StarStart && sim.MakesReady(cue) {
 			lastSpark = n.Time
-			play(newPlay(cue, bank.SPStart, 0.0, 0.8*vol("spstart")*master))
+			play(newPlay(cue, bank.At(n.Time).SPStart, 0.0, 0.8*vol("spstart")*master))
 		} else if n.Star && n.Time-lastSpark >= 0.15 {
 			lastSpark = n.Time
-			play(newPlay(cue, bank.SPNote, 0.0, 0.8*vol("spnote")*master))
+			play(newPlay(cue, bank.At(n.Time).SPNote, 0.0, 0.8*vol("spnote")*master))
 		}
 	}
 	for _, e := range order {
@@ -204,7 +204,7 @@ func ScheduleDrums(notes []*chartfile.DrumNote, mode string, settings *Settings,
 				lastCueMask = e.mask
 			}
 			for _, s := range e.sounds {
-				play(newPlay(cue, bank.Pads[s.id], s.pan, s.volume*vol(s.id)*master))
+				play(newPlay(cue, bank.At(n.Time).Pads[s.id], s.pan, s.volume*vol(s.id)*master))
 				switch s.mark {
 				case 1:
 					play(newPlay(cue, bank.Ghost, s.pan, 0.9*vol("drumghost")*master))
@@ -226,7 +226,7 @@ func ScheduleDrums(notes []*chartfile.DrumNote, mode string, settings *Settings,
 			id = "drumswell"
 		}
 		for i, p := range l.pads {
-			h := newHold(cue, bank.Roll(p.id, i == 1), p.pan, 0.7*vol(id)*master, l.end)
+			h := newHold(cue, bank.At(l.start).Roll(p.id, i == 1), p.pan, 0.7*vol(id)*master, l.end)
 			h.FadeIn = 0.02
 			play(h)
 		}
@@ -234,7 +234,7 @@ func ScheduleDrums(notes []*chartfile.DrumNote, mode string, settings *Settings,
 	for _, f := range fills {
 		cue := f.Time - lead(f.Time)
 		if f.End > cue && sim.CanActivate(cue) {
-			play(newPlay(cue, bank.FillRise(f.End-lead(f.End)-cue), 0.0, 0.7*vol("drumfill")*master))
+			play(newPlay(cue, bank.At(f.Time).FillRise(f.End-lead(f.End)-cue), 0.0, 0.7*vol("drumfill")*master))
 		}
 	}
 	return plays

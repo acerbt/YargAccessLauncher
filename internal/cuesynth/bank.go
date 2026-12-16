@@ -1,6 +1,10 @@
 package cuesynth
 
-import "math"
+import (
+	"math"
+
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/chartfile"
+)
 
 // Sound is one synthesised cue (mono, RATE Hz). Plays point at a Sound, so a test can tell which
 // sound a Play uses by comparing pointers, and CueTrack converts each Sound to float32 only once.
@@ -46,6 +50,7 @@ type Bank struct {
 	rolls     map[string]*Sound
 	fillRises map[int]*Sound
 	risers    map[int]*Sound // RiserFor
+	segs      []bankSeg      // one bank for each key of the song, when it changes key (see At)
 	riserMs   int
 	top       float64
 
@@ -55,6 +60,48 @@ type Bank struct {
 
 // NewBank builds every sound for a key: tonic 0..11 (C = 0), minor or major pentatonic.
 func NewBank(tonic int, minor bool, riserSeconds float64, drums bool) *Bank {
+	return newBank(tonic, minor, riserSeconds, drums, false)
+}
+
+// bankSeg is the bank for one stretch of the song in one key, from start (seconds).
+type bankSeg struct {
+	start float64
+	bank  *Bank
+}
+
+// NewKeyedBank builds a bank for each key of the song (Note Sound Key: Follow the song's key). No segments
+// is A minor, as Same key for every song. The sounds of a note are the bank of the key at its time:
+// see At. tone is Held Note Sound: Tone.
+func NewKeyedBank(segs []chartfile.KeySegment, riserSeconds float64, drums, tone bool) *Bank {
+	if len(segs) == 0 {
+		return newBank(9, true, riserSeconds, drums, tone)
+	}
+	first := newBank(segs[0].Tonic, segs[0].Minor, riserSeconds, drums, tone)
+	if len(segs) == 1 {
+		return first
+	}
+	first.segs = []bankSeg{{segs[0].Start, first}}
+	for _, s := range segs[1:] {
+		first.segs = append(first.segs, bankSeg{s.Start, newBank(s.Tonic, s.Minor, riserSeconds, drums, tone)})
+	}
+	return first
+}
+
+// At is the bank for the key the song is in at a time (seconds); the bank itself when the song has one key.
+func (b *Bank) At(t float64) *Bank {
+	if b == nil || len(b.segs) < 2 {
+		return b
+	}
+	pick := b.segs[0].bank
+	for _, s := range b.segs {
+		if s.start <= t {
+			pick = s.bank
+		}
+	}
+	return pick
+}
+
+func newBank(tonic int, minor bool, riserSeconds float64, drums, toneHolds bool) *Bank {
 	b := &Bank{padHz: map[string]float64{}, rolls: map[string]*Sound{}, fillRises: map[int]*Sound{}}
 	steps := majorSteps
 	if minor {
@@ -75,7 +122,11 @@ func NewBank(tonic int, minor bool, riserSeconds float64, drums bool) *Bank {
 			b.Pull = append(b.Pull, snd(Slur(hz*2, hz, 0.32, 0.10, 0.004, 0.10, 0.3, 0.5)))
 			b.Tap = append(b.Tap, snd(Overlay(tapKnock(f), Tone(hz, 0.28, 0.004, 0.10, 0.5, 0.42), 0.05)))
 			// A held note hisses with no pitch, so it never clashes with the song (CueBank.HoldHiss).
-			b.Hold = append(b.Hold, snd(NoiseLoop(holdHiss[f], 0.14, int64(181+f))))
+			if toneHolds {
+				b.Hold = append(b.Hold, snd(Loop(hz, 0.5, 0.2)))
+			} else {
+				b.Hold = append(b.Hold, snd(NoiseLoop(holdHiss[f], 0.14, int64(181+f))))
+			}
 		}
 		var chord []float64
 		for k, c := range []float64{1500, 2200, 3200, 4600, 6500} {
@@ -197,11 +248,19 @@ func (b *Bank) FillRise(seconds float64) *Sound {
 // needed and kept.
 type KeyBank struct {
 	strike, hold map[int]*Sound
+	tone         bool // Held Note Sound: Tone, the key's own pitch held, instead of a hiss
 }
 
 // NewKeyBank is an empty KeyBank.
 func NewKeyBank() *KeyBank {
 	return &KeyBank{strike: map[int]*Sound{}, hold: map[int]*Sound{}}
+}
+
+// NewToneKeyBank is a KeyBank whose held keys hold their pitch (Held Note Sound: Tone).
+func NewToneKeyBank() *KeyBank {
+	k := NewKeyBank()
+	k.tone = true
+	return k
 }
 
 // Strike is a key's struck tone; the same *Sound every time for one pitch.
@@ -214,11 +273,16 @@ func (k *KeyBank) Strike(midi int) *Sound {
 	return s
 }
 
-// Hold is a key's held sound, a hiss with no pitch; the same *Sound every time for one pitch.
+// Hold is a key's held sound, a hiss with no pitch or with Tone its pitch held; the same *Sound every
+// time for one pitch.
 func (k *KeyBank) Hold(midi int) *Sound {
 	s, ok := k.hold[midi]
 	if !ok {
-		s = snd(NoiseLoop(800*math.Pow(2, float64(midi-60)/16), 0.13, int64(200+pyMod(midi, 40))))
+		if k.tone {
+			s = snd(Loop(MidiToHz(float64(midi)), 0.5, 0.18))
+		} else {
+			s = snd(NoiseLoop(800*math.Pow(2, float64(midi-60)/16), 0.13, int64(200+pyMod(midi, 40))))
+		}
 		k.hold[midi] = s
 	}
 	return s

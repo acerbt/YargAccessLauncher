@@ -3,9 +3,10 @@
 12/16/2026 (0.1.11.1):
 
 - This is Acer's build of the launcher. It checks acerbt/YargAccessLauncher for its own updates, and installs and updates the accessibility mod from acerbt/YargAccess by default. A mod repository you already saved in Settings is kept.
+- The song preview follows Note Sound Key: the same key for every song, or the song's own keys, changing where the song does. It also follows Held Note Sound: a hiss, or the note's own pitch held, for guitar, bass, keys and pro keys.
 - The Documents tab, read me, contributing guide and licences describe Acer's builds of the mod and the launcher, and keep Michael Johann's copyright for the original work. The Documents tab shows this mod's changelog, not the original's.
 - Updates are found by every number in the version, so 0.1.10.2 is offered to someone on 0.1.10.1. Before, only the first three numbers were compared.
-- The song preview follows the Look-ahead and Drums Look-ahead you saved in the game: a time in milliseconds, a sixteenth, eighth or quarter note, or a number of bars, times the Look-ahead Multiplier (1 to 8). A note value follows the song's tempo. A bar follows the song's time signatures, and Larger Bar Handling works as in the game: Compress squeezes a longer bar's sounds, and Clip takes the notes that do not fit out of the chart. The hit bar sounds, the lead-ins and Cue Loudness Balance are not in the preview yet.
+- The song preview follows the Look-ahead and Drums Look-ahead you saved in the game: a time in milliseconds, a sixteenth, eighth or quarter note, or a number of bars, times the Look-ahead Multiplier (1 to 8). A note value follows the song's tempo. A bar follows the song's time signatures, and Larger Bar Handling works as in the game: Compress squeezes a longer bar's sounds, and Clip takes the notes that do not fit out of the chart. The hit bar sounds, the lead-ins, Beat Ticks and Cue Loudness Balance are not in the preview yet.
 
 12/13/2026 (0.1.11):
 
