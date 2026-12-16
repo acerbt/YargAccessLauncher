@@ -1,0 +1,63 @@
+name: Build the launcher
+
+# Run it by hand from the Actions tab to get a test build (a zip you can download from the run).
+# Push a tag such as v0.1.11.1 to build, then publish a release with that zip and the matching
+# CHANGELOG.md section as its notes.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build and test
+        shell: pwsh
+        run: ./tools/build.ps1
+
+      - name: Test build zip
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: YargAccessLauncher-test-build
+          path: dist/YargAccessLauncher-*.zip
+
+      - name: Notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $lines = Get-Content CHANGELOG.md
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "\($([regex]::Escape($version))\):\s*$") { $start = $i + 1; break }
+          }
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $version. Add one before tagging." }
+          $notes = @()
+          for ($i = $start; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^\d+/\d+/\d+ \(") { break }
+            $notes += $lines[$i]
+          }
+          $text = ($notes -join "`n").Trim()
+          if (-not $text) { throw "The CHANGELOG.md section for $version is empty." }
+          Set-Content -Path release-notes.md -Value $text -Encoding utf8
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          gh release create "${{ github.ref_name }}" "dist/YargAccessLauncher-$version.zip" --title "YargAccess Launcher $version" --notes-file release-notes.md
