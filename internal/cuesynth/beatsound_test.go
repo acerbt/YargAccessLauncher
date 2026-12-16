@@ -338,3 +338,40 @@ func TestReaperStyle(t *testing.T) {
 		t.Fatal(got.Describe())
 	}
 }
+
+func TestAnalogTick(t *testing.T) {
+	p := BeatPreset("analog")
+	if p.Default.Letters != "ABCB" || p.Ticks[0].Analog == nil || p.Ticks[0].Analog.BellHz != 880 || p.Ticks[1].Analog.BellHz != 0 {
+		t.Fatalf("%+v", p.Ticks)
+	}
+	s := p.Sounds("")
+	// Tick A rings a bell for most of a second under a 12 ms click; B is only a click; independent times.
+	if len(s[0].Samples) < RATE*8/10 || len(s[1].Samples) > RATE/20 {
+		t.Fatal(len(s[0].Samples), len(s[1].Samples))
+	}
+	if math.Abs(peakOf(s[0].Samples)-0.8) > 0.01 || peakOf(s[1].Samples) > 0.8 {
+		t.Fatal(peakOf(s[0].Samples), peakOf(s[1].Samples))
+	}
+	// Longer bell, longer sound; no bell, no ring.
+	q := p.Clone()
+	q.Ticks[0].Analog.BellMs = 2000
+	if len(q.Sounds("")[0].Samples) < RATE*19/10 || len(p.Sounds("")[0].Samples) > RATE*11/10 {
+		t.Fatal("bell time")
+	}
+	// The file keeps it, and a plain frequency replaces it.
+	got := ParseBeatProfile(p.Describe())
+	if got.Describe() != p.Describe() || got.Ticks[0].Analog == nil || got.Ticks[0].Analog.BellMs != 900 {
+		t.Fatal(got.Describe())
+	}
+	r := ParseBeatProfile("A analog click=500 body=1 noise=9 bell=10 bellms=99999 belldb=-90\nB analog click=5 bell=0\nB 440\n")
+	a := r.Ticks[0].Analog
+	if a.ClickMs != 100 || a.BodyHz != 100 || a.Noise != 1 || a.BellHz != 50 || a.BellMs != 3000 || a.BellDb != -24 || r.Ticks[1].Analog != nil || r.Ticks[1].Hz != 440 {
+		t.Fatalf("%+v %+v", a, r.Ticks[1])
+	}
+	// A clone does not share its analog settings.
+	c := p.Clone()
+	c.Ticks[0].Analog.BellHz = 1
+	if p.Ticks[0].Analog.BellHz != 880 {
+		t.Fatal("shared")
+	}
+}

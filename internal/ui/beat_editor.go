@@ -21,7 +21,7 @@ import (
 var beatWaveLabels = []string{"Sine", "Triangle", "Square", "Sine/Square", "Sawtooth", "Noise", "Woodblock"}
 
 var beatPresets = []struct{ id, label string }{
-	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"}, {"reaper", "Reaper-style click"},
+	{"woodblock", "Woodblock"}, {"click", "Click"}, {"hihat", "Hi-hat tick"}, {"beep", "Beep"}, {"square", "Square click"}, {"logic", "Logic-style click"}, {"reaper", "Reaper-style click"}, {"analog", "Mechanical metronome"},
 }
 
 var (
@@ -40,6 +40,8 @@ type beatTickRow struct {
 	fileLabel *walk.Label
 	file      *walk.LineEdit
 	browse    *walk.PushButton
+	analogBtn *walk.PushButton
+	analog    cuesynth.BeatAnalog
 }
 
 type beatEditor struct {
@@ -143,7 +145,7 @@ func (e *beatEditor) run() {
 		letter := string(rune('A' + i))
 		t := &e.tick[i]
 		r = row(left)
-		t.source = dropDown(r, "Tick "+letter+" sound:", []string{"Frequency", "Sample"})
+		t.source = dropDown(r, "Tick "+letter+" sound:", []string{"Frequency", "Sample", "Analog"})
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.source, 1)
 		t.source.CurrentIndexChanged().Attach(func() { e.showTick(i) })
 
@@ -163,6 +165,8 @@ func (e *beatEditor) run() {
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.file, 1)
 		t.browse = button(r, "Browse...", func() { e.browseSample(i) })
 		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
+		t.analogBtn = button(r, "Analog settings...", func() { e.editAnalog(i) })
+		t.analogBtn.Accessibility().SetName("Tick " + letter + " analog settings")
 
 		if i > 0 {
 			r = row(left)
@@ -258,9 +262,16 @@ func (e *beatEditor) fill(p *cuesynth.BeatProfile) {
 			t.gain.SetValue(p.GainOf(i))
 		}
 		t.file.SetText(p.Ticks[i].Sample)
-		if p.Ticks[i].Sample != "" {
+		t.analog = *cuesynth.NewBeatAnalog()
+		if a := p.Ticks[i].Analog; a != nil {
+			t.analog = *a
+		}
+		switch {
+		case p.Ticks[i].Sample != "":
 			t.source.SetCurrentIndex(1)
-		} else {
+		case p.Ticks[i].Analog != nil:
+			t.source.SetCurrentIndex(2)
+		default:
 			t.source.SetCurrentIndex(0)
 		}
 		e.showTick(i)
@@ -271,12 +282,13 @@ func (e *beatEditor) fill(p *cuesynth.BeatProfile) {
 
 func (e *beatEditor) showTick(i int) {
 	t := &e.tick[i]
-	sample := t.source.CurrentIndex() == 1
-	t.hzLabel.SetVisible(!sample)
-	t.hz.SetVisible(!sample)
+	sample, analog := t.source.CurrentIndex() == 1, t.source.CurrentIndex() == 2
+	t.hzLabel.SetVisible(!sample && !analog)
+	t.hz.SetVisible(!sample && !analog)
 	t.fileLabel.SetVisible(sample)
 	t.file.SetVisible(sample)
 	t.browse.SetVisible(sample)
+	t.analogBtn.SetVisible(analog)
 }
 
 // collect is the profile as the controls show it.
@@ -296,6 +308,11 @@ func (e *beatEditor) collect() *cuesynth.BeatProfile {
 			p.Ticks[i].Sample = strings.TrimSpace(t.file.Text())
 		} else {
 			p.Ticks[i].Sample = ""
+		}
+		p.Ticks[i].Analog = nil
+		if t.source.CurrentIndex() == 2 && p.Ticks[i].Sample == "" {
+			a := t.analog
+			p.Ticks[i].Analog = &a
 		}
 		p.Ticks[i].Hz = t.hz.Value()
 		// A gain that is not the relative gain is the tick's own.
@@ -326,10 +343,59 @@ func (e *beatEditor) onPreset() {
 	// A preset is a sound: it keeps the patterns.
 	cur := e.collect()
 	np := cuesynth.BeatPreset(beatPresets[i].id)
-	cur.Wave, cur.Envelope, cur.LengthMs, cur.RelativeDb, cur.Ticks = np.Wave, np.Envelope, np.LengthMs, np.RelativeDb, np.Ticks
+	cur.Wave, cur.Envelope, cur.LengthMs, cur.VolumeDb, cur.RelativeDb, cur.Ticks = np.Wave, np.Envelope, np.LengthMs, np.VolumeDb, np.RelativeDb, np.Ticks
 	cur.Gain, cur.HasGain = np.Gain, np.HasGain
+	// A preset that has patterns of its own (the Logic-style click, the Mechanical metronome) brings them.
+	withPatterns := len(np.Signatures) > 0 || np.Default.Letters != "ABBB"
+	if withPatterns {
+		cur.Default, cur.Signatures = np.Default, np.Signatures
+	}
 	e.fill(cur)
-	e.w.announce("Loaded the "+beatPresets[i].label+" sound.", true)
+	msg := "Loaded the " + beatPresets[i].label + " sound."
+	if withPatterns {
+		msg = "Loaded the " + beatPresets[i].label + " sound and its patterns."
+	}
+	e.w.announce(msg, true)
+}
+
+// editAnalog is the dialog for a tick's analog settings: the click and the bell have times of their own.
+func (e *beatEditor) editAnalog(i int) {
+	t := &e.tick[i]
+	letter := string(rune('A' + i))
+	dlg := must(walk.NewDialog(e.dlg))
+	dlg.SetTitle("Tick " + letter + " analog settings")
+	dlg.SetLayout(vbox(8, 8))
+	wrapLabel(dlg, "A pendulum metronome's tick: a click of noise and wood, with a bell that can ring on after it. The click "+
+		"length and the bell ring time are separate, so a short click can sit under a long bell. The test and the game use the "+
+		"tick's gain as for any other tick.")
+	click := e.numberRow(dlg, "Click length in milliseconds:", 1, 100, 0)
+	body := e.numberRow(dlg, "Click body pitch in hertz:", 100, 8000, 0)
+	noise := e.numberRow(dlg, "Noise in the click, from 0 (a pure tone) to 1 (all noise):", 0, 1, 2)
+	bell := e.numberRow(dlg, "Bell pitch in hertz, or 0 for no bell:", 0, 8000, 1)
+	ring := e.numberRow(dlg, "Bell ring time in milliseconds:", 50, 3000, 0)
+	level := e.numberRow(dlg, "Bell level in dB under the click:", -24, 6, 1)
+	a := t.analog
+	click.SetValue(a.ClickMs)
+	body.SetValue(a.BodyHz)
+	noise.SetValue(a.Noise)
+	bell.SetValue(a.BellHz)
+	ring.SetValue(a.BellMs)
+	level.SetValue(a.BellDb)
+	b := row(dlg)
+	ok := button(b, "OK", func() {
+		bh := bell.Value()
+		if bh > 0 && bh < 50 {
+			bh = 50
+		}
+		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), BodyHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value()}
+		dlg.Accept()
+	})
+	hspacer(b)
+	cancel := button(b, "Cancel", func() { dlg.Cancel() })
+	dlg.SetDefaultButton(ok)
+	dlg.SetCancelButton(cancel)
+	dlg.Starting().Attach(func() { click.SetFocus() })
+	dlg.Run()
 }
 
 func (e *beatEditor) browseSample(i int) {

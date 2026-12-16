@@ -21,7 +21,7 @@ import (
 var BeatWaves = []string{"sine", "triangle", "square", "sinesquare", "saw", "noise", "woodblock"}
 
 // BeatSoundIDs are the mod's Beat Tick Sound choices, as saved.
-var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "custom"}
+var BeatSoundIDs = []string{"woodblock", "click", "hihat", "beep", "square", "logic", "reaper", "analog", "custom"}
 
 const (
 	beatMinLength   = 2.0
@@ -35,10 +35,23 @@ const (
 	beatSampleDir   = "YargAccessBeatSamples"
 )
 
-// BeatTick is one of the four ticks: a frequency, or a WAV file in the samples folder when Sample is set.
+// BeatAnalog is a pendulum metronome's tick: a short click of filtered noise over a woody resonance, with a bell that
+// rings on under it when BellHz is above 0. Each of its times is its own.
+type BeatAnalog struct {
+	ClickMs, BodyHz, Noise, BellHz, BellMs, BellDb float64
+}
+
+// NewBeatAnalog is an analog tick with the defaults: a 10 ms click and no bell.
+func NewBeatAnalog() *BeatAnalog {
+	return &BeatAnalog{ClickMs: 10, BodyHz: 1500, Noise: 0.5, BellMs: 800, BellDb: -6}
+}
+
+// BeatTick is one of the four ticks: a frequency, a WAV file in the samples folder when Sample is set, or analog when
+// Analog is set. A sample wins over analog, which wins over the frequency.
 type BeatTick struct {
 	Hz     float64
 	Sample string
+	Analog *BeatAnalog
 }
 
 // BeatPattern is a letter for each count of a bar (A to D, - for no tick) and how many ticks fall in each count.
@@ -98,6 +111,16 @@ func BeatPreset(id string) *BeatProfile {
 		p := makeBeat("sine", 4, -6, 1760, 880, 660, 440)
 		p.VolumeDb = -12
 		return p
+	case "analog":
+		// A pendulum metronome: A is a tick with a bell on it, B a tock a little lower, C a tick, D a softer tick with a
+		// bell for a division. The pattern alternates tick and tock.
+		p := makeBeat("woodblock", 20, -3, 1500, 1200, 1500, 1500)
+		p.Ticks[0].Analog = &BeatAnalog{ClickMs: 12, BodyHz: 1500, Noise: 0.5, BellHz: 880, BellMs: 900, BellDb: -8}
+		p.Ticks[1].Analog = &BeatAnalog{ClickMs: 12, BodyHz: 1150, Noise: 0.5, BellMs: 800, BellDb: -6}
+		p.Ticks[2].Analog = &BeatAnalog{ClickMs: 12, BodyHz: 1500, Noise: 0.5, BellMs: 800, BellDb: -6}
+		p.Ticks[3].Analog = &BeatAnalog{ClickMs: 8, BodyHz: 1800, Noise: 0.6, BellMs: 800, BellDb: -6}
+		p.Default = BeatPattern{"ABCB", 1}
+		return p
 	case "logic":
 		// A short sine click in C minor: G on the first beat, C on the others, and E flat, a little stronger, on each
 		// group of three in 6/8, 9/8 and 12/8. D is the C an octave up, for a division.
@@ -126,6 +149,12 @@ func makeBeat(wave string, ms, rel, a, b, c, d float64, envelope ...string) *Bea
 func (p *BeatProfile) Clone() *BeatProfile {
 	c := *p
 	c.Signatures = append([]SigPattern(nil), p.Signatures...)
+	for i, t := range p.Ticks {
+		if t.Analog != nil {
+			a := *t.Analog
+			c.Ticks[i].Analog = &a
+		}
+	}
 	c.sounds, c.built, c.soundsDir = [4]*Sound{}, false, ""
 	return &c
 }
@@ -204,12 +233,40 @@ func ParseBeatProfile(text string) *BeatProfile {
 				if name != "" && !strings.ContainsAny(name, `\/:`) && !strings.Contains(name, "..") {
 					t.Sample = name
 				}
+				t.Analog = nil
+			} else if second == "analog" {
+				a := &BeatAnalog{ClickMs: 10, BodyHz: 1500, Noise: 0.5, BellMs: 800, BellDb: -6}
+				for _, kv := range w[2:] {
+					k, val, found := strings.Cut(kv, "=")
+					v, ok := beatNumber(val)
+					if !found || !ok {
+						continue
+					}
+					switch strings.ToLower(k) {
+					case "click":
+						a.ClickMs = clampBeat(v, 1, 100)
+					case "body":
+						a.BodyHz = clampBeat(v, 100, 8000)
+					case "noise":
+						a.Noise = clampBeat(v, 0, 1)
+					case "bell":
+						a.BellHz = 0
+						if v > 0 {
+							a.BellHz = clampBeat(v, 50, 8000)
+						}
+					case "bellms":
+						a.BellMs = clampBeat(v, 50, 3000)
+					case "belldb":
+						a.BellDb = clampBeat(v, beatMinRelative, beatMaxRelative)
+					}
+				}
+				t.Analog, t.Sample = a, ""
 			} else if second == "freq" && len(w) > 2 {
 				if v, ok := beatNumber(w[2]); ok {
-					t.Hz, t.Sample = clampBeat(v, 20, 20000), ""
+					t.Hz, t.Sample, t.Analog = clampBeat(v, 20, 20000), "", nil
 				}
 			} else if v, ok := beatNumber(w[1]); ok {
-				t.Hz, t.Sample = clampBeat(v, 20, 20000), ""
+				t.Hz, t.Sample, t.Analog = clampBeat(v, 20, 20000), "", nil
 			}
 		case key == "pattern" && len(w) > 2:
 			pat, ok := parseBeatPattern(w[2:])
@@ -322,6 +379,9 @@ func (p *BeatProfile) Describe() string {
 		what := BeatNumber(t.Hz)
 		if t.Sample != "" {
 			what = "sample " + t.Sample
+		} else if a := t.Analog; a != nil {
+			what = "analog click=" + BeatNumber(a.ClickMs) + " body=" + BeatNumber(a.BodyHz) + " noise=" + BeatNumber(a.Noise) +
+				" bell=" + BeatNumber(a.BellHz) + " bellms=" + BeatNumber(a.BellMs) + " belldb=" + BeatNumber(a.BellDb)
 		}
 		sb.WriteString(string(rune('A'+i)) + " " + what + "\n")
 	}
@@ -431,6 +491,9 @@ func (p *BeatProfile) render(i int, peak float64, sampleDir string) []float64 {
 		if d := readBeatWav(filepath.Join(sampleDir, t.Sample), peak); d != nil {
 			return d
 		}
+	}
+	if t.Analog != nil {
+		return renderBeatAnalog(t.Analog, peak, tickSeed(i))
 	}
 	sec, hz := p.LengthMs/1000, t.Hz
 	switch p.Wave {
@@ -597,4 +660,70 @@ func readBeatWav(path string, peak float64) []float64 {
 		d[outLen-1-i] *= float64(i) / float64(fade)
 	}
 	return d
+}
+
+// renderBeatAnalog is the analog tick: the click is noise through a resonant band-pass plus a damped sine at the body
+// pitch, both with a very sharp attack; the bell is a few partials, each dying away faster than the one below. Click
+// and bell are each set to a peak of 1, the bell is put its own number of decibels under the click, and the sum is set
+// to the peak. It follows the mod's RenderAnalog.
+func renderBeatAnalog(a *BeatAnalog, peak float64, seed int64) []float64 {
+	clickSec, bellSec := a.ClickMs/1000, 0.0
+	if a.BellHz > 0 {
+		bellSec = a.BellMs / 1000
+	}
+	n := max(1, int(RATE*(math.Max(clickSec, bellSec)+0.004)))
+	click := make([]float64, n)
+	cn := min(n, max(1, int(RATE*clickSec)))
+	w0 := 2 * math.Pi * math.Min(a.BodyHz, RATE*0.45) / RATE
+	alpha := math.Sin(w0) / (2 * 2.0)
+	a0 := 1 + alpha
+	b0, b2, a1, a2 := alpha/a0, -alpha/a0, -2*math.Cos(w0)/a0, (1-alpha)/a0
+	var x1, x2, y1, y2 float64
+	rng := uint32(seed)*2654435761 + 12345
+	tauN, tauS := math.Max(clickSec/5, 0.0002), math.Max(clickSec/3, 0.0003)
+	for i := 0; i < cn; i++ {
+		t := float64(i) / RATE
+		rng = rng*1664525 + 1013904223
+		x := float64(rng>>8)/float64(1<<24)*2 - 1
+		y := b0*x + b2*x2 - a1*y1 - a2*y2
+		x2, x1, y2, y1 = x1, x, y1, y
+		att := 1.0
+		if t < 0.0002 {
+			att = t / 0.0002
+		}
+		click[i] = att * (a.Noise*4*y*math.Exp(-t/tauN) + (1-a.Noise)*math.Sin(2*math.Pi*a.BodyHz*t)*math.Exp(-t/tauS))
+	}
+	normalize(click, 1)
+	if bellSec > 0 {
+		bell := make([]float64, n)
+		ratio, amp := [4]float64{1, 2.76, 5.4, 8.93}, [4]float64{1, 0.5, 0.25, 0.12}
+		tau := bellSec / 6.9
+		for i := range bell {
+			t := float64(i) / RATE
+			sum := 0.0
+			for k := 0; k < 4; k++ {
+				f := a.BellHz * ratio[k]
+				if f >= RATE*0.45 {
+					break
+				}
+				sum += amp[k] * math.Sin(2*math.Pi*f*t) * math.Exp(-t*(1+0.6*float64(k))/tau)
+			}
+			att := 1.0
+			if t < 0.0003 {
+				att = t / 0.0003
+			}
+			bell[i] = att * sum
+		}
+		normalize(bell, 1)
+		g := math.Pow(10, a.BellDb/20)
+		for i := range click {
+			click[i] += bell[i] * g
+		}
+	}
+	normalize(click, peak)
+	fade := min(n/2, RATE/500)
+	for i := 0; i < fade; i++ {
+		click[n-1-i] *= float64(i) / float64(fade)
+	}
+	return click
 }
