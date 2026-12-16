@@ -384,7 +384,7 @@ func (e *beatEditor) editAnalog(i int) {
 	level := e.numberRow(dlg, "Bell level in dB under the click:", -24, 6, 1)
 	a := t.analog
 	click.SetValue(a.ClickMs)
-	body.SetValue(a.BodyHz)
+	body.SetValue(a.PitchHz)
 	noise.SetValue(a.Noise)
 	bell.SetValue(a.BellHz)
 	ring.SetValue(a.BellMs)
@@ -395,7 +395,7 @@ func (e *beatEditor) editAnalog(i int) {
 		if bh > 0 && bh < 50 {
 			bh = 50
 		}
-		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), BodyHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value()}
+		t.analog = cuesynth.BeatAnalog{ClickMs: click.Value(), PitchHz: body.Value(), Noise: noise.Value(), BellHz: bh, BellMs: ring.Value(), BellDb: level.Value()}
 		dlg.Accept()
 	})
 	hspacer(b)
