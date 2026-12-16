@@ -1,5 +1,11 @@
 # Changelog
 
+12/16/2026 (0.1.11.1):
+
+- This is Acer's build of the launcher. It checks acerbt/YargAccessLauncher for its own updates, and installs and updates the accessibility mod from acerbt/YargAccess by default. A mod repository you already saved in Settings is kept.
+- Updates are found by every number in the version, so 0.1.10.2 is offered to someone on 0.1.10.1. Before, only the first three numbers were compared.
+- The song preview is unchanged from 0.1.11.
+
 12/13/2026 (0.1.11):
 
 - The song preview sounds like YargAccess 0.1.10: every song in the same key, held notes as a soft hiss with no pitch, and no beat ticks.
