@@ -48,7 +48,7 @@ type beatEditor struct {
 	saved   string
 
 	preset                   *walk.ComboBox
-	wave                     *walk.ComboBox
+	wave, envelope           *walk.ComboBox
 	length, volume, relative *walk.NumberEdit
 	tick                     [4]beatTickRow
 	sig                      *walk.ComboBox
@@ -126,6 +126,9 @@ func (e *beatEditor) run() {
 	r = row(left)
 	e.wave = dropDown(r, "Waveform:", beatWaveLabels)
 	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.wave, 1)
+	r = row(left)
+	e.envelope = dropDown(r, "Envelope:", []string{"Flat (holds its level)", "Decay (dies away)"})
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.envelope, 1)
 	e.length = e.numberRow(left, "Length in milliseconds:", 2, 250, 0)
 	e.volume = e.numberRow(left, "Volume in dB:", -60, 3, 1)
 	e.relative = e.numberRow(left, "Relative gain of ticks B, C and D in dB:", -24, 6, 1)
@@ -222,6 +225,11 @@ func (e *beatEditor) fill(p *cuesynth.BeatProfile) {
 			e.wave.SetCurrentIndex(i)
 		}
 	}
+	if p.Envelope == "decay" {
+		e.envelope.SetCurrentIndex(1)
+	} else {
+		e.envelope.SetCurrentIndex(0)
+	}
 	e.length.SetValue(p.LengthMs)
 	e.volume.SetValue(p.VolumeDb)
 	e.relative.SetValue(p.RelativeDb)
@@ -256,6 +264,10 @@ func (e *beatEditor) collect() *cuesynth.BeatProfile {
 	if i := e.wave.CurrentIndex(); i >= 0 && i < len(cuesynth.BeatWaves) {
 		p.Wave = cuesynth.BeatWaves[i]
 	}
+	p.Envelope = "flat"
+	if e.envelope.CurrentIndex() == 1 {
+		p.Envelope = "decay"
+	}
 	p.LengthMs, p.VolumeDb, p.RelativeDb = e.length.Value(), e.volume.Value(), e.relative.Value()
 	for i := range e.tick {
 		t := &e.tick[i]
@@ -277,7 +289,7 @@ func (e *beatEditor) onPreset() {
 	// A preset is a sound: it keeps the patterns.
 	cur := e.collect()
 	np := cuesynth.BeatPreset(beatPresets[i].id)
-	cur.Wave, cur.LengthMs, cur.RelativeDb, cur.Ticks = np.Wave, np.LengthMs, np.RelativeDb, np.Ticks
+	cur.Wave, cur.Envelope, cur.LengthMs, cur.RelativeDb, cur.Ticks = np.Wave, np.Envelope, np.LengthMs, np.RelativeDb, np.Ticks
 	e.fill(cur)
 	e.w.announce("Loaded the "+beatPresets[i].label+" sound.", true)
 }

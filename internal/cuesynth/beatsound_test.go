@@ -87,7 +87,7 @@ func TestPatternsPlayInSongTicks(t *testing.T) {
 
 func TestBeatFileRoundTrip(t *testing.T) {
 	p := BeatPreset("square")
-	p.Wave, p.LengthMs, p.VolumeDb, p.RelativeDb = "sinesquare", 22.5, -4, -7.5
+	p.Wave, p.LengthMs, p.VolumeDb, p.RelativeDb, p.Envelope = "sinesquare", 22.5, -4, -7.5, "decay"
 	p.Ticks[2] = BeatTick{Sample: "clap click.wav"}
 	p.Ticks[3].Hz = 333.5
 	p.Default = BeatPattern{"A-BB", 2}
@@ -98,7 +98,7 @@ func TestBeatFileRoundTrip(t *testing.T) {
 	if got.Describe() != p.Describe() {
 		t.Fatal(got.Describe(), p.Describe())
 	}
-	if got.Wave != "sinesquare" || got.Ticks[2].Sample != "clap click.wav" || got.Ticks[3].Hz != 333.5 || len(got.Signatures) != 2 || got.Signatures[0].Letters != "ABBABB" {
+	if got.Envelope != "decay" || got.Wave != "sinesquare" || got.Ticks[2].Sample != "clap click.wav" || got.Ticks[3].Hz != 333.5 || len(got.Signatures) != 2 || got.Signatures[0].Letters != "ABBABB" {
 		t.Fatalf("%+v", got)
 	}
 	got.RemoveSignature("6/8")
@@ -173,7 +173,7 @@ func TestBeatSoundsLevelsAndWaves(t *testing.T) {
 		}
 	}
 	// A square tick is hard-edged: every sample of its first cycle is at the same height, not rounded.
-	sq := beatWave("square", 800, 0.05, 0.8)
+	sq := beatWave("square", 800, 0.05, 0.8, false)
 	if math.Abs(math.Abs(sq[40])-math.Abs(sq[41])) > 0.05 {
 		t.Fatal("square")
 	}
@@ -187,7 +187,7 @@ func TestBeatSoundsLevelsAndWaves(t *testing.T) {
 		}
 		return e
 	}
-	if edge(sq) < edge(beatWave("sine", 800, 0.05, 0.8))*50 {
+	if edge(sq) < edge(beatWave("sine", 800, 0.05, 0.8, false))*50 {
 		t.Fatal("a square should have far more edge than a sine")
 	}
 }
@@ -261,5 +261,35 @@ func TestBeatSamples(t *testing.T) {
 	snd := p.Sounds(dir)
 	if len(snd[0].Samples) < 4400 || len(snd[1].Samples) > 2000 {
 		t.Fatal(len(snd[0].Samples), len(snd[1].Samples))
+	}
+}
+
+func TestFlatEnvelopeHoldsItsLevel(t *testing.T) {
+	flat := beatWave("square", 800, 0.05, 0.8, true)
+	decay := beatWave("square", 800, 0.05, 0.8, false)
+	level := func(d []float64, from, to int) float64 {
+		m := 0.0
+		for _, v := range d[from:to] {
+			m = math.Max(m, math.Abs(v))
+		}
+		return m
+	}
+	// Late in a flat tone the level is the same as early on; in a decaying one it has dropped a long way.
+	if math.Abs(level(flat, 100, 200)-level(flat, 1800, 1900)) > 0.01 {
+		t.Fatal("flat", level(flat, 100, 200), level(flat, 1800, 1900))
+	}
+	if level(decay, 1800, 1900) > level(decay, 100, 200)*0.2 {
+		t.Fatal("decay", level(decay, 100, 200), level(decay, 1800, 1900))
+	}
+	// A flat tone starts and ends at zero, so it does not click.
+	if math.Abs(flat[0]) > 0.01 || math.Abs(flat[len(flat)-1]) > 0.01 {
+		t.Fatal("ends", flat[0], flat[len(flat)-1])
+	}
+	// Presets: the plain ones are flat; Click, as Logic's, decays.
+	if BeatPreset("square").Envelope != "flat" || BeatPreset("beep").Envelope != "flat" || BeatPreset("click").Envelope != "decay" {
+		t.Fatal("preset envelopes")
+	}
+	if ParseBeatProfile("envelope decay").Envelope != "decay" || ParseBeatProfile("envelope bogus").Envelope != "flat" {
+		t.Fatal("parse")
 	}
 }

@@ -55,7 +55,10 @@ type SigPattern struct {
 
 // BeatProfile is one Beat Tick Sound.
 type BeatProfile struct {
-	Wave                           string
+	Wave string
+	// Envelope is "flat": the tone holds its level for the whole length, as a DAW's metronome beep does, or "decay":
+	// it dies away, as a click does. Noise and the woodblock always decay.
+	Envelope                       string
 	LengthMs, VolumeDb, RelativeDb float64
 	Ticks                          [4]BeatTick
 	Default                        BeatPattern
@@ -80,9 +83,9 @@ func BeatSampleFolder(gameDir string) string {
 func BeatPreset(id string) *BeatProfile {
 	switch id {
 	case "click":
-		return makeBeat("sine", 12, -6, 1600, 1000, 1300, 800)
+		return makeBeat("sine", 12, -6, 1600, 1000, 1300, 800, "decay")
 	case "hihat":
-		return makeBeat("noise", 25, -6, 9000, 7000, 8000, 6000)
+		return makeBeat("noise", 25, -6, 9000, 7000, 8000, 6000, "decay")
 	case "beep":
 		return makeBeat("sine", 80, -6, 1000, 700, 850, 600)
 	case "square":
@@ -91,8 +94,11 @@ func BeatPreset(id string) *BeatProfile {
 	return makeBeat("woodblock", 20, -3.25, 1050, 700, 880, 525)
 }
 
-func makeBeat(wave string, ms, rel, a, b, c, d float64) *BeatProfile {
-	p := &BeatProfile{Wave: wave, LengthMs: ms, RelativeDb: rel, Default: BeatPattern{"ABBB", 1}}
+func makeBeat(wave string, ms, rel, a, b, c, d float64, envelope ...string) *BeatProfile {
+	p := &BeatProfile{Wave: wave, Envelope: "flat", LengthMs: ms, RelativeDb: rel, Default: BeatPattern{"ABBB", 1}}
+	if len(envelope) > 0 {
+		p.Envelope = envelope[0]
+	}
 	for i, hz := range []float64{a, b, c, d} {
 		p.Ticks[i].Hz = hz
 	}
@@ -154,6 +160,8 @@ func ParseBeatProfile(text string) *BeatProfile {
 					p.Wave = name
 				}
 			}
+		case key == "envelope" && len(w) > 1 && (strings.EqualFold(w[1], "flat") || strings.EqualFold(w[1], "decay")):
+			p.Envelope = strings.ToLower(w[1])
 		case key == "length" && len(w) > 1:
 			if v, ok := beatNumber(w[1]); ok {
 				p.LengthMs = clampBeat(v, beatMinLength, beatMaxLength)
@@ -272,11 +280,13 @@ func (p *BeatProfile) Describe() string {
 	var sb strings.Builder
 	sb.WriteString("# YargAccess beat ticks. Used when Beat Tick Sound is Custom. Lines starting with # are ignored.\n")
 	sb.WriteString(fmt.Sprintf("# wave: sine, triangle, square, sinesquare (half sine, half square), saw, noise or woodblock. length: milliseconds, %s to %s.\n", BeatNumber(beatMinLength), BeatNumber(beatMaxLength)))
+	sb.WriteString("# envelope: flat holds the level for the whole length, decay dies away (noise and woodblock always decay).\n")
 	sb.WriteString(fmt.Sprintf("# volume: decibels, %s to %s. relative: how many decibels B, C and D are under A, %s to %s.\n", BeatNumber(beatMinVolume), BeatNumber(beatMaxVolume), BeatNumber(beatMinRelative), BeatNumber(beatMaxRelative)))
 	sb.WriteString("# A to D: a frequency in hertz (20 to 20000), or: sample name.wav (a WAV file in UserData\\YargAccessBeatSamples).\n")
 	sb.WriteString("# pattern: a time signature or default, then a letter for each tick (A to D, - for none), then an optional multiplier\n")
 	sb.WriteString("# (x1, x2, x4, x1/2, x1/4). Bars with no pattern of their own use default, cut off or filled with its last letter.\n")
 	sb.WriteString("wave " + p.Wave + "\n")
+	sb.WriteString("envelope " + p.Envelope + "\n")
 	sb.WriteString("length " + BeatNumber(p.LengthMs) + "\n")
 	sb.WriteString("volume " + BeatNumber(p.VolumeDb) + "\n")
 	sb.WriteString("relative " + BeatNumber(p.RelativeDb) + "\n")
@@ -391,7 +401,7 @@ func (p *BeatProfile) render(i int, peak float64, sampleDir string) []float64 {
 	case "noise":
 		return Noise(hz, sec, 0.0002, sec/4, peak, tickSeed(i))
 	}
-	return beatWave(p.Wave, hz, sec, peak)
+	return beatWave(p.Wave, hz, sec, peak, p.Envelope != "decay")
 }
 
 // woodblockScaled is woodblock with how long it rings stretched (1 is the original, 20 ms).
@@ -400,17 +410,26 @@ func woodblockScaled(f, peak float64, seed int64, scale float64) []float64 {
 	return Level(Overlay(body, Noise(f*2.2, 0.012*scale, 0.0001, 0.003*scale, 0.5, seed), 0), peak)
 }
 
-// beatWave is a decaying tone of a plain wave. Square, sine/square and saw are hard-edged, not the softened
-// ones the other sounds use, so a click cuts through the mix; they fade out over 2 ms, the others 5.
-func beatWave(wave string, hz, sec, peak float64) []float64 {
+// beatWave is a tone of a plain wave: flat, holding its level for the whole length with a half millisecond ramp each
+// end, or decaying. Square, sine/square and saw are hard-edged, not the softened ones the other sounds use, so a click
+// cuts through the mix. A decaying tone fades out over 5 ms, or 2 ms when hard-edged.
+func beatWave(wave string, hz, sec, peak float64, flat bool) []float64 {
 	n := frames(sec)
 	d := make([]float64, n)
 	decay, attack := sec/4, 0.0003
+	ramp := 0
+	if flat {
+		attack = math.Min(sec/4, 0.0005)
+		ramp = max(1, int(RATE*attack))
+	}
 	for i := range d {
 		t := float64(i) / RATE
 		x := t * hz
 		x -= math.Floor(x)
-		env := math.Exp(-t / decay)
+		env := 1.0
+		if !flat {
+			env = math.Exp(-t / decay)
+		}
 		if t < attack {
 			env *= t / attack
 		}
@@ -418,24 +437,27 @@ func beatWave(wave string, hz, sec, peak float64) []float64 {
 		if x < 0.5 {
 			sq = 1.0
 		}
+		sine := math.Sin(2 * math.Pi * x)
 		var w float64
 		switch wave {
 		case "square":
 			w = sq
 		case "sinesquare":
-			w = 0.5*sq + 0.5*math.Sin(2*math.Pi*x)
+			w = 0.5*sq + 0.5*sine
 		case "saw":
 			w = 2*x - 1
 		case "triangle":
 			w = 1 - 4*math.Abs(x-0.5)
 		default:
-			w = math.Sin(2 * math.Pi * t * hz)
+			w = sine
 		}
 		d[i] = w * env
 	}
 	normalize(d, peak)
 	fadeLen := RATE / 200
-	if wave == "square" || wave == "sinesquare" || wave == "saw" {
+	if flat {
+		fadeLen = ramp
+	} else if wave == "square" || wave == "sinesquare" || wave == "saw" {
 		fadeLen = RATE / 500
 	}
 	fade := min(n/2, fadeLen)
