@@ -65,6 +65,34 @@ func TestModZipLayouts(t *testing.T) {
 	}
 }
 
+// The optional 64-bit NVDA client in a mod package is installed with the others.
+func TestModZipInstallsTheOptionalSpeechFile(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "mod.zip")
+	modZip(t, pkg, append(append([]string{"Mods/YargAccess.dll"}, SpeechDLLs...), OptionalSpeechDLLs...))
+	game := filepath.Join(dir, "game")
+	os.Mkdir(game, 0o755)
+	if err := InstallModZip(pkg, game); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range OptionalSpeechDLLs {
+		if !isFile(filepath.Join(game, d)) {
+			t.Fatalf("no %s", d)
+		}
+	}
+	// A package without it still installs.
+	pkg2 := filepath.Join(dir, "mod2.zip")
+	modZip(t, pkg2, append([]string{"Mods/YargAccess.dll"}, SpeechDLLs...))
+	game2 := filepath.Join(dir, "game2")
+	os.Mkdir(game2, 0o755)
+	if err := InstallModZip(pkg2, game2); err != nil {
+		t.Fatal(err)
+	}
+	if isFile(filepath.Join(game2, OptionalSpeechDLLs[0])) {
+		t.Fatal("made up a file")
+	}
+}
+
 func fakeInstall(t *testing.T, root string) (*Installer, string) {
 	cfg := config.Default()
 	cfg.ContentRoot = root

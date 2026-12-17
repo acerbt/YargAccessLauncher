@@ -47,6 +47,11 @@ import (
 
 var SpeechDLLs = []string{"UniversalSpeech.dll", "nvdaControllerClient.dll", "ZDSRAPI.dll"}
 
+// OptionalSpeechDLLs are copied from a mod package and kept through a reinstall, but the mod still installs
+// without them. nvdaControllerClient64.dll is the 64-bit NVDA client the mod speaks to NVDA through directly,
+// which also lets it hear when NVDA has finished a line; without it the mod uses UniversalSpeech for NVDA.
+var OptionalSpeechDLLs = []string{"nvdaControllerClient64.dll"}
+
 const (
 	ModDLL           = "YargAccess.dll"
 	MelonLoaderRepo  = "LavaGang/MelonLoader"
@@ -486,7 +491,7 @@ func (i *Installer) installGame(rel catalog.Release) error {
 				}
 			}
 		}
-		for _, dll := range SpeechDLLs {
+		for _, dll := range append(append([]string{}, SpeechDLLs...), OptionalSpeechDLLs...) {
 			if src := filepath.Join(g, dll); isFile(src) {
 				if err := copyFile(src, filepath.Join(staging, dll)); err != nil {
 					return err
@@ -701,7 +706,7 @@ func (i *Installer) InstallMod(target string) (string, error) {
 func InstallModZip(pkg, target string) error {
 	topDirs := map[string]string{"mods": "Mods", "userlibs": "UserLibs", "userdata": "UserData"}
 	speech := map[string]string{}
-	for _, d := range SpeechDLLs {
+	for _, d := range append(append([]string{}, SpeechDLLs...), OptionalSpeechDLLs...) {
 		speech[strings.ToLower(d)] = d
 	}
 	z, err := zip.OpenReader(pkg)
