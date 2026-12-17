@@ -50,7 +50,9 @@ var SpeechDLLs = []string{"UniversalSpeech.dll", "nvdaControllerClient.dll", "ZD
 // OptionalSpeechDLLs are copied from a mod package and kept through a reinstall, but the mod still installs
 // without them. nvdaControllerClient64.dll is the 64-bit NVDA client the mod speaks to NVDA through directly,
 // which also lets it hear when NVDA has finished a line; without it the mod uses UniversalSpeech for NVDA.
-var OptionalSpeechDLLs = []string{"nvdaControllerClient64.dll"}
+// prism.dll is Prism, which the mod uses to speak with Windows voices on a player's own output device; without it the
+// mod speaks through the screen reader only.
+var OptionalSpeechDLLs = []string{"nvdaControllerClient64.dll", "prism.dll"}
 
 const (
 	ModDLL           = "YargAccess.dll"

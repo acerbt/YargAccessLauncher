@@ -1,5 +1,9 @@
 # Changelog
 
+12/17/2026 (0.1.11.2):
+
+- The mod package's prism.dll, which the mod uses to speak with Windows voices on a player's own audio device, is now installed next to the other speech files, and kept when YARG is reinstalled. A mod package without it still installs; the mod then speaks through the screen reader only.
+
 12/16/2026 (0.1.11.1):
 
 - This is Acer's build of the launcher. It checks acerbt/YargAccessLauncher for its own updates, and installs and updates the accessibility mod from acerbt/YargAccess by default. A mod repository you already saved in Settings is kept.
