@@ -114,6 +114,11 @@ type Options struct {
 	// LookAhead is the Play What You Hear look-ahead in milliseconds for every part, or 0 for the
 	// game's Look-ahead and Drums Look-ahead settings.
 	LookAhead int
+	// LookAheadNote is "sixteenth", "eighth", "quarter" or "bar" to look ahead by a note value or a bar for every
+	// part, or "" for milliseconds (LookAhead) or the game's setting.
+	LookAheadNote string
+	// LookAheadCount is the Look-ahead Multiplier, 1 to 8, or 0 for the game's Look-ahead Multiplier settings.
+	LookAheadCount int
 }
 
 // Prepare loads a chart and makes its preview. listenRepeat picks the Play Style: true for Listen and
@@ -191,6 +196,11 @@ func Prepare(path, part, difficulty, gameDir string, previewStartMs int, listenR
 	if opt.LookAhead > 0 {
 		settings.LookAheadMs, settings.DrumLookAheadMs = opt.LookAhead, opt.LookAhead
 		settings.LookAheadNote, settings.DrumLookAheadNote = "", ""
+	} else if opt.LookAheadNote != "" {
+		settings.LookAheadNote, settings.DrumLookAheadNote = opt.LookAheadNote, opt.LookAheadNote
+	}
+	if opt.LookAheadCount >= 1 && opt.LookAheadCount <= 8 {
+		settings.LookAheadCount, settings.DrumLookAheadCount = opt.LookAheadCount, opt.LookAheadCount
 	}
 	settings.Tempo = chart.Tempo
 	ahead := settings.Lead(first, drums)
