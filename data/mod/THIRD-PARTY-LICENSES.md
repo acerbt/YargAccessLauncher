@@ -8,9 +8,7 @@ YargAccess is distributed in the hope that it will be useful, but WITHOUT ANY WA
 the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
 Public License for more details.
 
-Copyright (C) 2026 Michael Johann, for the original work.
-
-Modifications and additions Copyright (C) 2026 Acer (acerbt).
+Copyright (C) 2026 Michael Johann
 
 ## Additional permission under GNU GPL version 3 section 7
 

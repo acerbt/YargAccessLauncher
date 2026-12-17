@@ -1,5 +1,22 @@
 # Changelog
 
+12/16/2026 (0.1.10.3, the build from the acerbt/YargAccess fork):
+
+- Based on YargAccess 0.1.10. The mod still reports its version as 0.1.10. Nothing changes until you choose a preset: every profile starts on Global, which is your settings on the YargAccess tab as they have always been.
+- New: Accessibility Presets. A preset is a complete set of the mod's sound and speech settings, so each profile can play with its own: one for drums by ear, another for guitar with Listen and Repeat, and a third for a player who plays by sight.
+  - Why: it makes the mod more flexible, since one set of settings no longer has to suit every instrument and every player. It also works the way YARG already does, where a profile picks its own highway, rock meter and engine presets. And it is the groundwork for playing with several players and several sound outputs, where each player needs a set of settings of their own.
+  - The Preset row at the top of the YargAccess tab, and of the settings F3 opens, chooses which preset the rows below show and change. Editing a preset never changes Global.
+  - Global is your settings as they stand on the YargAccess tab; it is not a file. Original YargAccess is built in: the mod's settings as the first version had them. Built-in presets cannot be changed, but you can copy one.
+  - Copy Preset, Rename Preset and Delete Preset. Rename is typed on a computer keyboard, so it cannot be used from a gamepad or a guitar. Delete needs two presses, and a profile that used the preset goes back to Global.
+  - Use Preset as Global makes your Global settings match a preset. It needs two presses and saves Global first as a backup; Restore Global Backup, which appears once there is one, puts it back. Restoring swaps the two, so doing it again undoes it.
+  - A preset is a text file in UserData\YargAccessPresets, so presets can be copied between computers. Which preset a profile uses is saved in UserData\YargAccessProfiles.txt.
+- New: Accessibility Preset on the Profile Settings of the Profiles screen, after Engine Preset. It starts with the next song. For now the first player's preset is the one the mod plays; other players still get no accessibility sounds.
+- New: Visible Cues, a third Play Style, for playing by sight. It turns off everything the mod presents by sound or speech in the song for that player: note, hit and miss sounds, the hit bar, lane lead-ins, beat ticks, pitch guide, star power sounds and in-song speech. Chart changes such as Reduced Note Frequency, No Simultaneous Notes and No Holds still apply. Menus and the screen reader are not affected.
+- The tutorials have new pages: Accessibility Presets and Using a preset in the Settings tutorial, and a line about Accessibility Preset in the Profile Settings page.
+- New text is translated into the eight languages. The translations have not been reviewed by native speakers.
+- The contributing guide and read me now name this fork's repositories, `acerbt/YargAccess` and `acerbt/YargAccessLauncher`, as where changes are sent. Acer decides on each pull request here, and may ask questions before accepting one. Michael Johann's originals are named as separate projects with their own rules.
+- Not in this build: playing with presets for players two and beyond, and choosing a preset for a chart preview in the launcher (the preview follows Global).
+
 12/14/2026 (0.1.10.2, the build from the acerbt/YargAccess fork):
 
 - Based on YargAccess 0.1.10. The mod still reports its version as 0.1.10. Everything new is off at first, except that Beat Tick Interval starts on Chart based, which is as before.
@@ -12,7 +29,6 @@
   - No Holds: every held note is as short as a tap. No notes are taken out, but the sustain points are gone.
   - Pro keys, drums and vocals are not covered yet. The Settings tutorial has a "Removing barriers" page about them.
 - New: the Sound Glossary has an entry for each Per pad hit bar sound: the kick, the red, yellow, blue and green pads, and the yellow, blue and green cymbals. Each one plays when you move to it.
-- The read me, contributing guide and licences describe this as Acer's own build, keep Michael Johann's copyright for the original work, and point at the acerbt repositories. The mod's author line in MelonLoader reads Michael Johann, Acer.
 - New: Cue Loudness Balance, Off at first, with Gentle and Strong. It evens out how loud the pitched cues seem across the range: low tones, which sound quieter at the same level, are raised, and very high ones, which sound sharp and loud (the lane lead-ins and cymbal sounds an octave up can get very high), are softened. It works on the note sounds, lane lead-ins, drum and pro keys sounds and the vocal pitch guide. Gentle does half as much as Strong.
 
 12/14/2026 (0.1.10.1, the build from the acerbt/YargAccess fork):

@@ -7,11 +7,12 @@ just before you need to hit it. Five-fret guitar and bass, drums, pro keys and v
 You don't have to set any of this up by hand. The YARG Access launcher installs YARG, MelonLoader,
 the mod and its speech files, keeps them up to date, and downloads songs for you. This read me
 covers both. The mod's code is in `acerbt/YargAccess` and the launcher's in
-`acerbt/YargAccessLauncher`.
+`acerbt/YargAccessLauncher`, Acer's builds of Michael Johann's `MichaelJohann1/YargAccess` and
+`MichaelJohann1/YargAccessLauncher`.
 
 ## About this fork
 
-This is Acer's build of YargAccess (`acerbt/YargAccess`). It started as a fork of `MichaelJohann1/YargAccess`, which Michael Johann wrote, at version 0.1.10, and it is kept and released separately from there on. Its `acer-build` branch is the build: YargAccess 0.1.10 plus settings for how the cues are presented, and a key change editor. Its features, settings, documents and releases are its own, and may differ from the original's.
+This copy of YargAccess is Acer's fork (`acerbt/YargAccess`) of `MichaelJohann1/YargAccess`, the original. Its `acer-build` branch is the fork's build: YargAccess 0.1.10 plus settings for how the cues are presented, and a key change editor. Michael's repository is the official mod, and this fork is a separate build of it; if you want the official one, use his.
 
 What it adds, listed in full in the changelog:
 
@@ -26,7 +27,7 @@ What it adds, listed in full in the changelog:
 - Beat Tick Interval, to tick on every count of the time signature, and Cue Loudness Balance, to even out how loud the pitched cues seem.
 - Options that 0.1.10 took away, back as settings with 0.1.10's behavior as the default: Note Sound Key (the same key for every song, or the song's own key), Held Note Sound (noise or tone), Beat Ticks, and a Look-ahead in milliseconds or as a note value.
 
-The launcher in `acerbt/YargAccessLauncher` installs and updates this build by default. If you use another launcher, open its Settings tab, enter `acerbt/YargAccess` in Mod GitHub repository, choose Save settings, then update the mod on the Game tab. To use Michael's original mod instead, enter `MichaelJohann1/YargAccess` there and update again.
+To use it with the launcher, open the launcher's Settings tab, enter `acerbt/YargAccess` in Mod GitHub repository, choose Save settings, then update the mod on the Game tab. To go back to the official mod, enter `MichaelJohann1/YargAccess` there and update again. The launcher's Documents tab still shows the official changelog, so this fork's changes are in this repository's changelog and in each release's notes.
 
 ## Using the launcher
 
@@ -46,7 +47,7 @@ says the name of each tab as you get there.
 - DLC: YARG's official setlists and venues. Install, update or delete them here.
 - Download songs through Chorus: search or browse Chorus Encore for charts, hear a preview played
   with the mod's note sounds, and download a chart into your songs folder.
-- Documents: this read me, the changelogs, the contributing guide and the licences. The launcher checks GitHub for newer copies a few seconds after it starts, and Refresh documents does it on request, so you can read the mod's changelog before you update. Without a network, the copies already saved or built into the launcher show.
+- Documents: this read me, the changelogs, the contributing guide and the licences.
 - Settings: your folders, which YARG install to manage, the language YARG starts in, where the mod
   is downloaded from, and whether download progress is spoken.
 
@@ -160,9 +161,7 @@ libraries. The licence text is in `LICENSE` in each repository. The extra permis
 licences of the parts they use are in `THIRD-PARTY-LICENSES.md`. YARG itself is a separate project
 by YARC, with its own licence.
 
-Copyright (C) 2026 Michael Johann, for the original work.
-
-Modifications and additions Copyright (C) 2026 Acer (acerbt).
+Copyright (C) 2026 Michael Johann
 
 ## Made with AI
 
@@ -177,7 +176,7 @@ Claude, Anthropic's AI model, wrote these with Claude Code:
 `LICENSE` is the GNU General Public License as published by the Free Software Foundation, unchanged;
 it was not written by AI.
 
-Michael Johann directed the original mod that this build started from, and tested it by ear with a
-screen reader. Acer (acerbt) directs the work on this build, decides what ships, and plays and tests
-every change by ear with a screen reader. There will be the odd mistake, so please report any you find
-by email to jacerbt@gmail.com or as an issue on this repository.
+Michael Johann directs the work on the official mod, plays and tests every change there by ear with a
+screen reader, and decides what ships. Acer (acerbt) directs the work on this fork and plays and tests its
+changes by ear with a screen reader. There will be the odd mistake, so please report any you find in this
+fork by email to jacerbt@gmail.com or as an issue on this repository.
