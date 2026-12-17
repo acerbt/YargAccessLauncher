@@ -12,9 +12,13 @@ import (
 	"github.com/lxn/walk"
 	"github.com/lxn/win"
 
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/app"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/bass"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/config"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/docpages"
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/github"
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/netx"
+	"github.com/MichaelJohann1/YargAccessLauncher/internal/selfupdate"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/speech"
 )
 
@@ -34,6 +38,21 @@ type ReadmePage struct {
 
 func newReadmePage(w *MainWindow) *ReadmePage {
 	p := &ReadmePage{w: w, openIndex: -1}
+	// Documents fetched from GitHub are kept next to the settings; the built-in ones are the fallback.
+	docpages.UseRemote(&docpages.Remote{
+		Dir:          config.Dir,
+		AppVersion:   app.Version,
+		ModRepo:      func() string { return w.cfg.ModRepo },
+		LauncherRepo: selfupdate.Repo,
+		Tag: func(repo string) (string, error) {
+			rel, err := github.LatestRelease(repo, github.Headers())
+			if err != nil {
+				return "", err
+			}
+			return rel.TagName, nil
+		},
+		Get: func(address string) ([]byte, error) { return netx.GetBytes(address, nil) },
+	})
 	tab := w.newPage("Documents")
 	label(tab, "Documents:")
 	p.list = NewReportList(tab, []Column{{"Document", 560}}, "Documents")
@@ -45,6 +64,7 @@ func newReadmePage(w *MainWindow) *ReadmePage {
 	r := row(tab)
 	button(r, "&Open document", p.OpenDocument)
 	button(r, "Open in &browser", p.onBrowser)
+	button(r, "&Refresh documents", p.onRefresh)
 	hspacer(r)
 
 	label(tab, "Document text:")
@@ -131,7 +151,8 @@ func (p *ReadmePage) OpenDocument() {
 		return
 	}
 	p.openIndex = i
-	speech.Speak(fmt.Sprintf("Opening %s.", docpages.Documents[i].Name), true)
+	doc := docpages.Documents[i]
+	speech.Speak(fmt.Sprintf("Opening %s. %s", doc.Name, docpages.SourceNote(doc.FileName, doc.Folder)), true)
 	if p.host != nil && p.embed() {
 		p.focusWhenLoaded = true
 		if err := p.web.Show(); err != nil {
@@ -170,6 +191,26 @@ func (p *ReadmePage) CloseDocument() {
 	p.list.FocusRow(i)
 	p.list.SetFocus()
 	speech.Speak("Document closed.", true)
+}
+
+// onRefresh fetches the documents from the mod's and the launcher's repositories, then shows the open one again.
+func (p *ReadmePage) onRefresh() {
+	speech.Speak("Fetching the documents from GitHub.", true)
+	go func() {
+		res := docpages.Refresh()
+		p.w.Synchronize(func() {
+			speech.Speak(res.Summary(), true)
+			if res.Fetched > 0 && p.openIndex >= 0 && p.openIndex < len(docpages.Documents) {
+				if p.web != nil && p.host != nil {
+					p.web.NavigateToString(docpages.DocumentPage(p.openIndex, true))
+				} else if p.text != nil {
+					d := docpages.Documents[p.openIndex]
+					p.text.SetText(crlf(docpages.Read(d.FileName, d.Folder)))
+					p.text.SetTextSelection(0, 0)
+				}
+			}
+		})
+	}()
 }
 
 // onBrowser writes the selected document to the temp folder and opens it in the default browser.

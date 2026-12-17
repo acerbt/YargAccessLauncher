@@ -57,8 +57,11 @@ th, td { border: 1px solid var(--line); padding: .35em .6em; text-align: left; v
 th { background: var(--head); }
 `
 
-// Read returns a document's text.
+// Read returns a document's text: the copy fetched from GitHub when there is one, else the one built into the exe.
 func Read(fileName, folder string) string {
+	if b, _, ok := remote.saved(folder, fileName); ok {
+		return string(b)
+	}
 	path := fileName
 	if folder == "mod" {
 		path = "data/mod/" + fileName

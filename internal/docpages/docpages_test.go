@@ -1,8 +1,10 @@
 package docpages
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLicenseMarkdownToHTML(t *testing.T) {
@@ -45,5 +47,99 @@ func TestEveryDocumentIsBuiltIn(t *testing.T) {
 		if strings.Contains(Read(d.FileName, d.Folder), "was not found") {
 			t.Fatalf("%d %s missing", i, d.Name)
 		}
+	}
+}
+
+func fakeRemote(t *testing.T, got map[string]string, tag string, tagErr error) *Remote {
+	t.Helper()
+	return &Remote{Dir: t.TempDir(), AppVersion: "1.0", ModRepo: func() string { return "me/mod" }, LauncherRepo: "me/launcher",
+		Now: func() time.Time { return time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC) },
+		Tag: func(repo string) (string, error) { return tag, tagErr },
+		Get: func(address string) ([]byte, error) {
+			if v, ok := got[address]; ok {
+				return []byte(v), nil
+			}
+			return nil, errors.New("404")
+		}}
+}
+
+func TestRefreshSavesAndReadPrefersIt(t *testing.T) {
+	defer UseRemote(nil)
+	got := map[string]string{}
+	for _, d := range Documents {
+		repo := "me/mod"
+		if d.Folder == "root" {
+			repo = "me/launcher"
+		}
+		got["https://raw.githubusercontent.com/"+repo+"/v9.9/"+d.FileName] = "fetched " + repo + " " + d.FileName
+	}
+	r := fakeRemote(t, got, "v9.9", nil)
+	UseRemote(r)
+	if SourceNote("CHANGELOG.md", "mod") != "Built into this launcher." {
+		t.Fatal("before a fetch it is built in")
+	}
+	res := Refresh()
+	if res.Fetched != len(Documents) || res.Failed != 0 {
+		t.Fatalf("%+v", res)
+	}
+	if Read("CHANGELOG.md", "mod") != "fetched me/mod CHANGELOG.md" || Read("CHANGELOG.md", "root") != "fetched me/launcher CHANGELOG.md" {
+		t.Fatal("the fetched copies are read")
+	}
+	if n := SourceNote("CHANGELOG.md", "mod"); !strings.Contains(n, "release v9.9") || !strings.Contains(n, "December 16, 2026") {
+		t.Fatal(n)
+	}
+	// A different launcher version does not use the launcher's saved documents, but keeps the mod's.
+	r.AppVersion = "2.0"
+	if strings.HasPrefix(Read("CHANGELOG.md", "root"), "fetched") || !strings.HasPrefix(Read("CHANGELOG.md", "mod"), "fetched") {
+		t.Fatal("only the launcher's own documents depend on the launcher version")
+	}
+}
+
+func TestRefreshFallsBackToBranchAndKeepsBuiltIn(t *testing.T) {
+	defer UseRemote(nil)
+	// No release: the default branch. One file missing there: that one stays built in.
+	got := map[string]string{}
+	for _, d := range Documents {
+		if d.FileName == "LICENSE" {
+			continue
+		}
+		repo := "me/mod"
+		if d.Folder == "root" {
+			repo = "me/launcher"
+		}
+		got["https://raw.githubusercontent.com/"+repo+"/HEAD/"+d.FileName] = "branch " + d.FileName
+	}
+	UseRemote(fakeRemote(t, got, "", errors.New("no release")))
+	res := Refresh()
+	if res.Fetched == 0 || res.Failed != 2 || res.Problem == "" {
+		t.Fatalf("%+v", res)
+	}
+	if strings.HasPrefix(Read("LICENSE", "mod"), "branch") || !strings.HasPrefix(Read("CHANGELOG.md", "mod"), "branch") {
+		t.Fatal("a missing file stays built in")
+	}
+	if !strings.Contains(SourceNote("CHANGELOG.md", "mod"), "main branch") {
+		t.Fatal(SourceNote("CHANGELOG.md", "mod"))
+	}
+}
+
+func TestRefreshWithNothingReachableChangesNothing(t *testing.T) {
+	defer UseRemote(nil)
+	UseRemote(fakeRemote(t, nil, "v1", nil))
+	res := Refresh()
+	if res.Fetched != 0 || res.Failed != len(Documents) || !strings.Contains(res.Summary(), "could not be fetched") {
+		t.Fatalf("%+v %s", res, res.Summary())
+	}
+	if strings.Contains(Read("CHANGELOG.md", "mod"), "was not found") || SourceNote("CHANGELOG.md", "mod") != "Built into this launcher." {
+		t.Fatal("built in stays")
+	}
+}
+
+func TestRefreshRefusesAMisspeltRepository(t *testing.T) {
+	defer UseRemote(nil)
+	r := fakeRemote(t, nil, "v1", nil)
+	r.ModRepo = func() string { return "not a repo/../x" }
+	UseRemote(r)
+	if res := Refresh(); res.Problem == "" || !strings.Contains(res.Problem, "owner/name") {
+		t.Fatalf("%+v", res)
 	}
 }

@@ -46,7 +46,7 @@ says the name of each tab as you get there.
 - DLC: YARG's official setlists and venues. Install, update or delete them here.
 - Download songs through Chorus: search or browse Chorus Encore for charts, hear a preview played
   with the mod's note sounds, and download a chart into your songs folder.
-- Documents: this read me, the changelogs, the contributing guide and the licences.
+- Documents: this read me, the changelogs, the contributing guide and the licences. Refresh documents fetches the newest copies from GitHub, so you can read the mod's changelog before you update; the copies built into the launcher show until you do.
 - Settings: your folders, which YARG install to manage, the language YARG starts in, where the mod
   is downloaded from, and whether download progress is spoken.
 
