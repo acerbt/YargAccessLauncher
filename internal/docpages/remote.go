@@ -110,7 +110,7 @@ func SourceNote(fileName, folder string) string {
 
 // RefreshResult is what Refresh did.
 type RefreshResult struct {
-	Fetched, Failed int
+	Fetched, Changed, Failed int
 	// Problem is the first thing that went wrong, empty when nothing did.
 	Problem string
 }
@@ -122,13 +122,16 @@ func (r RefreshResult) Summary() string {
 		return "There was nothing to fetch."
 	case r.Fetched == 0:
 		return "The documents could not be fetched, so the ones already here are shown. " + r.Problem
+	case r.Changed == 0 && r.Failed == 0:
+		return "The documents are up to date."
 	case r.Failed > 0:
-		return fmt.Sprintf("Fetched %d of %d documents; the rest are as they were. %s", r.Fetched, r.Fetched+r.Failed, r.Problem)
+		return fmt.Sprintf("Updated %d of %d documents from GitHub; the rest are as they were. %s", r.Changed, r.Fetched+r.Failed, r.Problem)
 	}
-	return fmt.Sprintf("Fetched %d documents from GitHub.", r.Fetched)
+	return fmt.Sprintf("Updated %d documents from GitHub.", r.Changed)
 }
 
-// Refresh fetches every document from its repository and saves it.
+// Refresh fetches every document from its repository and saves the ones that differ from what is shown now (a saved
+// copy, else the built-in one), so a document that has not changed is left alone.
 func Refresh() RefreshResult {
 	r := remote
 	var res RefreshResult
@@ -168,12 +171,17 @@ func Refresh() RefreshResult {
 				problem(fmt.Sprintf("%s: %v", d.FileName, err))
 				continue
 			}
+			res.Fetched++
+			if string(body) == Read(d.FileName, d.Folder) {
+				continue
+			}
 			if err := r.save(folder, d.FileName, body, used); err != nil {
+				res.Fetched--
 				res.Failed++
 				problem(err.Error())
 				continue
 			}
-			res.Fetched++
+			res.Changed++
 		}
 	}
 	return res

@@ -176,6 +176,7 @@ func Run() error {
 		w.reportFinishedUpdate()
 	})
 	time.AfterFunc(3*time.Second, func() { w.Synchronize(func() { w.checkLauncherUpdate(false) }) })
+	time.AfterFunc(6*time.Second, w.readme.refreshAtStart)
 
 	w.Show()
 	w.Run()

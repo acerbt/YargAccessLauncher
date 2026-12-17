@@ -79,8 +79,12 @@ func TestRefreshSavesAndReadPrefersIt(t *testing.T) {
 		t.Fatal("before a fetch it is built in")
 	}
 	res := Refresh()
-	if res.Fetched != len(Documents) || res.Failed != 0 {
+	if res.Fetched != len(Documents) || res.Changed != len(Documents) || res.Failed != 0 {
 		t.Fatalf("%+v", res)
+	}
+	// Fetching again finds nothing new and leaves the saved copies alone.
+	if again := Refresh(); again.Changed != 0 || again.Fetched != len(Documents) || again.Summary() != "The documents are up to date." {
+		t.Fatalf("%+v %s", again, again.Summary())
 	}
 	if Read("CHANGELOG.md", "mod") != "fetched me/mod CHANGELOG.md" || Read("CHANGELOG.md", "root") != "fetched me/launcher CHANGELOG.md" {
 		t.Fatal("the fetched copies are read")

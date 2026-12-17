@@ -193,6 +193,33 @@ func (p *ReadmePage) CloseDocument() {
 	speech.Speak("Document closed.", true)
 }
 
+// refreshAtStart fetches the documents once the launcher is up, without a word unless some changed. Without a
+// network the saved or built-in documents simply stay. It runs on a timer's own goroutine.
+func (p *ReadmePage) refreshAtStart() {
+	res := docpages.Refresh()
+	log.Printf("Documents at start: %s", res.Summary())
+	if res.Changed == 0 {
+		return
+	}
+	p.w.Synchronize(func() {
+		p.w.announce(res.Summary(), false)
+		if p.openIndex >= 0 && p.openIndex < len(docpages.Documents) {
+			p.reloadOpen()
+		}
+	})
+}
+
+// reloadOpen shows the open document again, after its text changed.
+func (p *ReadmePage) reloadOpen() {
+	if p.web != nil && p.host != nil {
+		p.web.NavigateToString(docpages.DocumentPage(p.openIndex, true))
+	} else if p.text != nil {
+		d := docpages.Documents[p.openIndex]
+		p.text.SetText(crlf(docpages.Read(d.FileName, d.Folder)))
+		p.text.SetTextSelection(0, 0)
+	}
+}
+
 // onRefresh fetches the documents from the mod's and the launcher's repositories, then shows the open one again.
 func (p *ReadmePage) onRefresh() {
 	speech.Speak("Fetching the documents from GitHub.", true)
@@ -200,14 +227,8 @@ func (p *ReadmePage) onRefresh() {
 		res := docpages.Refresh()
 		p.w.Synchronize(func() {
 			speech.Speak(res.Summary(), true)
-			if res.Fetched > 0 && p.openIndex >= 0 && p.openIndex < len(docpages.Documents) {
-				if p.web != nil && p.host != nil {
-					p.web.NavigateToString(docpages.DocumentPage(p.openIndex, true))
-				} else if p.text != nil {
-					d := docpages.Documents[p.openIndex]
-					p.text.SetText(crlf(docpages.Read(d.FileName, d.Folder)))
-					p.text.SetTextSelection(0, 0)
-				}
+			if res.Changed > 0 && p.openIndex >= 0 && p.openIndex < len(docpages.Documents) {
+				p.reloadOpen()
 			}
 		})
 	}()
