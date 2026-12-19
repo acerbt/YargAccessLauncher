@@ -66,7 +66,7 @@ func TestLiveMix(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s: %d audio files, %.1f s decoded in %v", entries[0].Name, len(l.Audio), float64(pcm.Frames())/bass.Rate, time.Since(start))
-	v := sound.NewVoice()
+	v := sound.NewVoice(nil)
 	e := edit.New(l.Song, entries[0].Name, true, nullHost{}, v)
 	items := e.Items()
 	if len(items) == 0 {
@@ -100,7 +100,7 @@ func TestPlayCues(t *testing.T) {
 	if len(entries) == 0 {
 		t.Skip("no charts")
 	}
-	v := sound.NewVoice()
+	v := sound.NewVoice(nil)
 	n := 0
 	for _, en := range entries[:min(len(entries), 6)] {
 		l, err := library.Open(en)

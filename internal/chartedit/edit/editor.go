@@ -229,6 +229,9 @@ func (e *Editor) rebuild() {
 		view = nil
 	}
 	e.view = view
+	if e.voice != nil && view != nil {
+		e.voice.SetKeys(view.KeySegments)
+	}
 	e.tmap = e.Song.TempoMap()
 	last := e.Song.LastTick()
 	if e.AudioLength > 0 {

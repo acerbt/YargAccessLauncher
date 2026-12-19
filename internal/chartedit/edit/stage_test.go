@@ -443,7 +443,7 @@ func TestSpaceListenRepeat(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := &fakeHost{}
-		e := New(testSong(), "Test", false, h, sound.NewVoice())
+		e := New(testSong(), "Test", false, h, sound.NewVoice(nil))
 		e.Key(KeySpace, 0)
 		if len(h.played) != 1 {
 			t.Fatalf("%s: %d plays", style, len(h.played))

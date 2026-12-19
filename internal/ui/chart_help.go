@@ -280,7 +280,7 @@ Xbox style guitars, drum kits and gamepads (XInput), DualSense and DualShock 4 p
 
 ### Play Styles
 
-The Play Styles tab of F3 sets how play mode plays, for every song, with the same settings as YargAccess in the game. The editor does not read your game settings. It starts at Play What You Hear, Look-ahead 300, Drums Look-ahead 200, Call Length 2 bars and Cue Repeated Notes on. Space uses the Play Style too when it is Listen and Repeat.
+The Play Styles tab of F3 sets how play mode plays, for every song, with the same settings as YargAccess in the game. The editor's sounds follow the YargAccess settings saved in the game: Note Sound Key, Held Note Sound, Mono Sound, the volumes, Look-ahead and its multiplier, and Cue Repeated Notes. A profile's own accessibility preset is not used yet. The editor starts at Play What You Hear with Call Length 2 bars, and the F3 choices change those for the editor only. Space uses the Play Style too when it is Listen and Repeat.
 
 - **Play Style**: Listen and Repeat (exactly as in the game: you hear a pattern, with the listen and your-turn swells, then play it back in the same rhythm; the notes in the listen bars are not played) or Play What You Hear (each note's sound plays a look-ahead before it and you play along).
 - **Call Length**: how long each Listen and Repeat pattern is, 1, 2 or 4 bars.

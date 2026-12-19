@@ -75,7 +75,7 @@ func loadChart(e library.Entry, gameDir string, stage func(string)) (*openChart,
 		l.Audio = nil
 	}
 	stage("Making the note sounds")
-	c.voice = sound.NewVoice()
+	c.voice = sound.NewVoice(cuesynth.ReadSettings(gameDir))
 	return c, nil
 }
 

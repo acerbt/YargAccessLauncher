@@ -64,6 +64,7 @@ func ReadSettings(gameDir string) *Settings {
 	s := DefaultSettings()
 	raw, err := os.ReadFile(filepath.Join(gameDir, "UserData", "MelonPreferences.cfg"))
 	if err != nil {
+		s.CueRepeats = true // the mod starts with Cue Repeated Notes on (0.1.11)
 		return s
 	}
 	section := ""
@@ -117,7 +118,7 @@ func ReadSettings(gameDir string) *Settings {
 	}
 	s.LookAheadCount = countChoice(get("LookAheadCount", "1"))
 	s.DrumLookAheadCount = countChoice(get("DrumLookAheadCount", "1"))
-	s.CueRepeats = strings.ToLower(get("CueRepeats", "false")) == "true"
+	s.CueRepeats = strings.ToLower(get("CueRepeats", "true")) == "true"
 	s.Mono = strings.ToLower(get("MonoCues", "false")) == "true"
 	// ModSettings: PlayMode is "repeat" or "hear" (anything else is put back to "hear"); CallLength
 	// is "1", "2" or "4" (anything else is put back to "2"). Without CallLengthBars the saved value

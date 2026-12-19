@@ -3,6 +3,8 @@
 12/19/2026 (0.1.13.1):
 
 - Acer's build of the launcher now includes the upstream launcher's 0.1.12 and 0.1.13 releases, below: the Chart editor tab and its help, an Open folder button on the Settings tab, and the fix that copies nvdaControllerClient64.dll when installing or updating the mod. This build already did that last one, from 0.1.11.1, and keeps prism.dll as well.
+- The Chart editor's sounds now follow the YargAccess settings saved in the game, as the song preview does, instead of the mod's defaults: Note Sound Key (the song's own keys, or A minor), Held Note Sound (hiss or tone, for frets and pro keys), Mono Sound, the volume of every sound and the master volume, Look-ahead as a time, a note value or a bar, with its multiplier, and Cue Repeated Notes. The editor keeps its own Play Style and Call Length, and the F3 Look-ahead choices replace a saved note value. Cue Repeated Notes now starts on when the game has no saved choice, as in the mod.
+- Fixed: two woodblock sounds, one for Beat Ticks and one for the editor's metronome, clashed after merging the upstream launcher; they are one now.
 - The installer now also asks for nvdaControllerClient64.dll when the installed mod uses it, as the upstream launcher does, and still treats prism.dll as optional.
 
 12/18/2026 (0.1.13):

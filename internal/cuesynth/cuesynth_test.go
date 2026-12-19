@@ -105,7 +105,7 @@ func TestReadSettings(t *testing.T) {
 	}
 	d := ReadSettings(filepath.Join(dir, "missing"))
 	// Play What You Hear is the default; Look-ahead 300 ms, Drums Look-ahead 200 ms.
-	if d.Lead(0, false) != 0.3 || d.Lead(0, true) != 0.2 || d.CueRepeats || d.ListenRepeat || d.CallLength != 2 {
+	if d.Lead(0, false) != 0.3 || d.Lead(0, true) != 0.2 || !d.CueRepeats || d.ListenRepeat || d.CallLength != 2 {
 		t.Fatalf("%+v", d)
 	}
 }

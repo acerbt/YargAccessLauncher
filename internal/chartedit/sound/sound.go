@@ -20,23 +20,73 @@ type Voice struct {
 	sung        map[int]*cuesynth.Sound // vocal tones by MIDI pitch
 	perc        *cuesynth.Sound
 	judge       [2]*cuesynth.Sound // miss, hit
+	segs        []chartfile.KeySegment
 }
 
-// NewVoice builds the sounds, with the editor's own defaults (it never reads the game's YargAccess
-// settings): Play What You Hear, Look-ahead 300 ms, Drums Look-ahead 200 ms, Call Length 2 bars and
-// Cue Repeated Notes on.
-func NewVoice() *Voice {
-	return &Voice{five: cuesynth.NewBank(9, true, 0.3, false), drums: cuesynth.NewBank(9, true, 0.2, true),
-		keys: cuesynth.NewKeyBank(), metro: cuesynth.NewMetronome(), set: Defaults()}
+// NewVoice builds the sounds. game is the settings the mod saved in the game (cuesynth.ReadSettings), or nil
+// for the mod's defaults: the sounds follow them, as the song preview does: Note Sound Key, Held Note Sound,
+// Mono Sound, the volumes, Look-ahead and its multiplier, and Cue Repeated Notes. The editor keeps its own
+// Play Style (Play What You Hear) and Call Length (2 bars) until its F3 settings change them.
+func NewVoice(game *cuesynth.Settings) *Voice {
+	set := FromGame(game)
+	v := &Voice{metro: cuesynth.NewMetronome(), set: set}
+	v.five = cuesynth.NewKeyedBank(nil, 0.3, false, set.ToneHolds)
+	v.drums = cuesynth.NewKeyedBank(nil, 0.2, true, set.ToneHolds)
+	v.keys = v.keyBank(set)
+	return v
 }
 
-// Defaults is the settings the editor starts from before F3 changes them.
-func Defaults() *cuesynth.Settings {
+// keyBank is the pro keys sounds: a held key is a hiss, or with Held Note Sound: Tone its own pitch.
+func (v *Voice) keyBank(set *cuesynth.Settings) *cuesynth.KeyBank { return keyBankFor(set) }
+
+func keyBankFor(set *cuesynth.Settings) *cuesynth.KeyBank {
+	if set.ToneHolds {
+		return cuesynth.NewToneKeyBank()
+	}
+	return cuesynth.NewKeyBank()
+}
+
+// Defaults is the mod's own defaults, as the editor starts without a game.
+func Defaults() *cuesynth.Settings { return FromGame(nil) }
+
+// FromGame is the game's saved settings (a copy) with the editor's own Play Style and Call Length on top.
+func FromGame(game *cuesynth.Settings) *cuesynth.Settings {
 	s := cuesynth.DefaultSettings()
+	if game != nil {
+		c := *game
+		s = &c
+		if s.Volumes == nil {
+			s.Volumes = map[string]float64{}
+		}
+	} else {
+		s.CueRepeats = true
+	}
 	s.ListenRepeat = false
-	s.LookAheadMs, s.DrumLookAheadMs, s.CallLength = 300, 200, 2
-	s.CueRepeats = true
+	s.CallLength = 2
 	return s
+}
+
+// SetKeys tells the voice the song's keys. With Note Sound Key: Follow the song's key, the note sounds are in
+// them; otherwise it does nothing. The banks are only remade when the keys changed.
+func (v *Voice) SetKeys(segs []chartfile.KeySegment) {
+	if !v.set.FollowSongKey || sameKeys(v.segs, segs) {
+		return
+	}
+	v.segs = append([]chartfile.KeySegment(nil), segs...)
+	v.five = cuesynth.NewKeyedBank(v.segs, 0.3, false, v.set.ToneHolds)
+	v.drums = cuesynth.NewKeyedBank(v.segs, 0.2, true, v.set.ToneHolds)
+}
+
+func sameKeys(a, b []chartfile.KeySegment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (v *Voice) play(at float64, s *cuesynth.Sound, pan, vol float64) *cuesynth.Play {
@@ -91,18 +141,19 @@ func TopFret(n *chartfile.Note) int {
 // Fret is one fret's sound: its strike for the kind, and its held hiss to end when it is a sustain.
 func (v *Voice) Fret(fret int, kind FiveKind, at, end float64) []*cuesynth.Play {
 	vol := v.set.Volume
-	data, kv := v.five.Strike[fret], 1.0
+	b := v.five.At(at)
+	data, kv := b.Strike[fret], 1.0
 	switch kind {
 	case HammerOn:
-		data, kv = v.five.Hammer[fret], vol("hammeron")
+		data, kv = b.Hammer[fret], vol("hammeron")
 	case PullOff:
-		data, kv = v.five.Pull[fret], vol("pulloff")
+		data, kv = b.Pull[fret], vol("pulloff")
 	case Tap:
-		data, kv = v.five.Tap[fret], vol("tap")
+		data, kv = b.Tap[fret], vol("tap")
 	}
 	out := []*cuesynth.Play{v.play(at, data, cuesynth.Pans[fret], vol(cuesynth.FretIDs[fret])*kv)}
 	if end-at >= cuesynth.MinHold {
-		out = append(out, v.hold(at, v.five.Hold[fret], cuesynth.Pans[fret], vol(cuesynth.FretIDs[fret]), end))
+		out = append(out, v.hold(at, b.Hold[fret], cuesynth.Pans[fret], vol(cuesynth.FretIDs[fret]), end))
 	}
 	return out
 }
@@ -119,10 +170,10 @@ func (v *Voice) Five(n *chartfile.Note, prevTop int) []*cuesynth.Play {
 		}
 	}
 	if frets > 1 {
-		out = append(out, v.play(n.Time, v.five.Chord, 0, 0.8*v.set.Volume("chord")))
+		out = append(out, v.play(n.Time, v.five.At(n.Time).Chord, 0, 0.8*v.set.Volume("chord")))
 	}
 	if n.Star {
-		out = append(out, v.play(n.Time, v.five.SPNote, 0, 0.8*v.set.Volume("spnote")))
+		out = append(out, v.play(n.Time, v.five.At(n.Time).SPNote, 0, 0.8*v.set.Volume("spnote")))
 	}
 	return out
 }
@@ -138,12 +189,12 @@ func (v *Voice) DrumHit(h chartfile.DrumHit, mode string, at float64) []*cuesynt
 	case h.Volume > 0.9:
 		level, mark = 1.0, 2
 	}
-	out := []*cuesynth.Play{v.play(at, v.drums.Pads[id], pan, level*vol(id))}
+	out := []*cuesynth.Play{v.play(at, v.drums.At(at).Pads[id], pan, level*vol(id))}
 	switch mark {
 	case 1:
-		out = append(out, v.play(at, v.drums.Ghost, pan, 0.9*vol("drumghost")))
+		out = append(out, v.play(at, v.drums.At(at).Ghost, pan, 0.9*vol("drumghost")))
 	case 2:
-		out = append(out, v.play(at, v.drums.Accent, pan, 0.9*vol("drumaccent")))
+		out = append(out, v.play(at, v.drums.At(at).Accent, pan, 0.9*vol("drumaccent")))
 	}
 	return out
 }
@@ -155,7 +206,7 @@ func (v *Voice) Drum(n *chartfile.DrumNote, mode string) []*cuesynth.Play {
 		out = append(out, v.DrumHit(h, mode, n.Time)...)
 	}
 	if n.Star {
-		out = append(out, v.play(n.Time, v.drums.SPNote, 0, 0.8*v.set.Volume("spnote")))
+		out = append(out, v.play(n.Time, v.drums.At(n.Time).SPNote, 0, 0.8*v.set.Volume("spnote")))
 	}
 	return out
 }
@@ -177,7 +228,7 @@ func (v *Voice) Keys(n *chartfile.KeyNote, tempo *chartfile.TempoMap) []*cuesynt
 		out = append(out, v.Key(k, n.Time, tempo.Time(n.EndTicks[i]))...)
 	}
 	if n.Star {
-		out = append(out, v.play(n.Time, v.five.SPNote, 0, 0.8*v.set.Volume("spnote")))
+		out = append(out, v.play(n.Time, v.five.At(n.Time).SPNote, 0, 0.8*v.set.Volume("spnote")))
 	}
 	return out
 }
@@ -409,11 +460,12 @@ func Apply(base *cuesynth.Settings, o PlayOptions) *cuesynth.Settings {
 	if o.CueRepeats != nil {
 		s.CueRepeats = *o.CueRepeats
 	}
+	// A look-ahead chosen in the editor's settings is in milliseconds and replaces a note value the game has.
 	if o.LeadMs > 0 {
-		s.LookAheadMs = o.LeadMs
+		s.LookAheadMs, s.LookAheadNote = o.LeadMs, ""
 	}
 	if o.DrumLeadMs > 0 {
-		s.DrumLookAheadMs = o.DrumLeadMs
+		s.DrumLookAheadMs, s.DrumLookAheadNote = o.DrumLeadMs, ""
 	}
 	return &s
 }
@@ -434,8 +486,15 @@ type Played struct {
 // your-turn swells), the same scheduling as the song preview and the mod.
 func (v *Voice) PlayCues(view *chartfile.Chart, part, diff string, o PlayOptions) Played {
 	set := v.Settings(o)
+	// A note value or bar Look-ahead follows this chart's tempo and time signatures.
+	set.Tempo = view.Tempo
 	drums := part == "drums"
 	out := Played{Lead: set.Lead(0, drums)}
+	// Note Sound Key and Held Note Sound, as the game has them.
+	var segs []chartfile.KeySegment
+	if set.FollowSongKey {
+		segs = view.KeySegments
+	}
 	var calls *cuesynth.Calls
 	keep := func(tick int) {
 		if out.Kept == nil {
@@ -450,7 +509,7 @@ func (v *Voice) PlayCues(view *chartfile.Chart, part, diff string, o PlayOptions
 		if len(notes) == 0 {
 			return out
 		}
-		bank = cuesynth.NewBank(9, true, set.Lead(notes[0].Time, drums), true)
+		bank = cuesynth.NewKeyedBank(segs, set.Lead(notes[0].Time, drums), true, set.ToneHolds)
 		if set.ListenRepeat {
 			notes, calls = cuesynth.CutDrums(notes, view.Tempo, set.CallLength)
 			for _, n := range notes {
@@ -463,20 +522,20 @@ func (v *Voice) PlayCues(view *chartfile.Chart, part, diff string, o PlayOptions
 		if len(notes) == 0 {
 			return out
 		}
-		bank = cuesynth.NewBank(9, true, set.Lead(notes[0].Time, drums), false)
+		bank = cuesynth.NewKeyedBank(segs, set.Lead(notes[0].Time, drums), false, set.ToneHolds)
 		if set.ListenRepeat {
 			notes, calls = cuesynth.CutKeys(notes, view.Tempo, set.CallLength)
 			for _, n := range notes {
 				keep(n.Tick)
 			}
 		}
-		out.Plays = cuesynth.ScheduleProkeys(notes, set, bank, cuesynth.NewKeyBank(), calls, cuesynth.KeyStarSim(notes, view.Tempo))
+		out.Plays = cuesynth.ScheduleProkeys(notes, set, bank, keyBankFor(set), calls, cuesynth.KeyStarSim(notes, view.Tempo))
 	default:
 		notes := view.Notes(part, diff)
 		if len(notes) == 0 {
 			return out
 		}
-		bank = cuesynth.NewBank(9, true, set.Lead(notes[0].Time, drums), false)
+		bank = cuesynth.NewKeyedBank(segs, set.Lead(notes[0].Time, drums), false, set.ToneHolds)
 		if set.ListenRepeat {
 			notes, calls = cuesynth.CutNotes(notes, view.Tempo, set.CallLength)
 			for _, n := range notes {
