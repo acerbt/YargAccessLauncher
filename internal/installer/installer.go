@@ -16,6 +16,7 @@ package installer
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -47,12 +48,41 @@ import (
 
 var SpeechDLLs = []string{"UniversalSpeech.dll", "nvdaControllerClient.dll", "ZDSRAPI.dll"}
 
+// NVDA64DLL is the 64-bit NVDA client the mod loads itself (Core/NvdaSpeech.cs) to know when NVDA
+// stops talking. Mod packages since late 2026 include it; it is needed only by a mod that names it.
+const NVDA64DLL = "nvdaControllerClient64.dll"
+
 // OptionalSpeechDLLs are copied from a mod package and kept through a reinstall, but the mod still installs
-// without them. nvdaControllerClient64.dll is the 64-bit NVDA client the mod speaks to NVDA through directly,
-// which also lets it hear when NVDA has finished a line; without it the mod uses UniversalSpeech for NVDA.
-// prism.dll is Prism, which the mod uses to speak with Windows voices on a player's own output device; without it the
-// mod speaks through the screen reader only.
-var OptionalSpeechDLLs = []string{"nvdaControllerClient64.dll", "prism.dll"}
+// without them. NVDA64DLL is the 64-bit NVDA client the mod speaks to NVDA through directly, which also lets
+// it hear when NVDA has finished a line; without it the mod uses UniversalSpeech for NVDA. prism.dll is Prism,
+// which the mod uses to speak with Windows voices on a player's own output device; without it the mod speaks
+// through the screen reader only.
+var OptionalSpeechDLLs = []string{NVDA64DLL, "prism.dll"}
+
+// allSpeechDLLs is every speech file a mod package may carry.
+func allSpeechDLLs() []string {
+	return append(append([]string{}, SpeechDLLs...), OptionalSpeechDLLs...)
+}
+
+// neededDLLs is the speech files the mod in game needs: the three UniversalSpeech files, plus the
+// 64-bit NVDA client when the installed mod uses it. prism.dll is optional, so it is never needed.
+func neededDLLs(game string) []string {
+	need := append([]string{}, SpeechDLLs...)
+	if b, err := os.ReadFile(filepath.Join(game, "Mods", ModDLL)); err == nil && mentions(b, NVDA64DLL) {
+		need = append(need, NVDA64DLL)
+	}
+	return need
+}
+
+// mentions reports whether a .NET assembly holds name, as UTF-16 (a string literal) or ASCII (an
+// import).
+func mentions(b []byte, name string) bool {
+	wide := make([]byte, 0, 2*len(name))
+	for _, c := range []byte(name) {
+		wide = append(wide, c, 0)
+	}
+	return bytes.Contains(b, wide) || bytes.Contains(b, []byte(name))
+}
 
 const (
 	ModDLL           = "YargAccess.dll"
@@ -323,7 +353,7 @@ func readTag(profileDir string) string {
 func (i *Installer) Status() Status {
 	g := i.GameDir()
 	var missing []string
-	for _, d := range SpeechDLLs {
+	for _, d := range neededDLLs(g) {
 		if !isFile(filepath.Join(g, d)) {
 			missing = append(missing, d)
 		}
@@ -493,7 +523,7 @@ func (i *Installer) installGame(rel catalog.Release) error {
 				}
 			}
 		}
-		for _, dll := range append(append([]string{}, SpeechDLLs...), OptionalSpeechDLLs...) {
+		for _, dll := range allSpeechDLLs() {
 			if src := filepath.Join(g, dll); isFile(src) {
 				if err := copyFile(src, filepath.Join(staging, dll)); err != nil {
 					return err
@@ -688,7 +718,7 @@ func (i *Installer) InstallMod(target string) (string, error) {
 		return "", err
 	}
 	var missing []string
-	for _, d := range SpeechDLLs {
+	for _, d := range neededDLLs(target) {
 		if !isFile(filepath.Join(target, d)) {
 			missing = append(missing, d)
 		}
@@ -708,7 +738,7 @@ func (i *Installer) InstallMod(target string) (string, error) {
 func InstallModZip(pkg, target string) error {
 	topDirs := map[string]string{"mods": "Mods", "userlibs": "UserLibs", "userdata": "UserData"}
 	speech := map[string]string{}
-	for _, d := range append(append([]string{}, SpeechDLLs...), OptionalSpeechDLLs...) {
+	for _, d := range allSpeechDLLs() {
 		speech[strings.ToLower(d)] = d
 	}
 	z, err := zip.OpenReader(pkg)

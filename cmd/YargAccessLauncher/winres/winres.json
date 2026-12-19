@@ -4,7 +4,7 @@
       "0409": {
         "identity": {
           "name": "YargAccessLauncher",
-          "version": "0.1.11.2"
+          "version": "0.1.13.1"
         },
         "description": "YARG Access launcher",
         "minimum-os": "win7",
@@ -28,17 +28,17 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "0.1.11.2",
-          "product_version": "0.1.11.2"
+          "file_version": "0.1.13.1",
+          "product_version": "0.1.13.1"
         },
         "info": {
           "0409": {
             "CompanyName": "Michael Johann, Acer",
             "FileDescription": "YARG Access launcher",
-            "FileVersion": "0.1.11.2",
+            "FileVersion": "0.1.13.1",
             "LegalCopyright": "Copyright (C) 2026 Michael Johann (original work) and Acer, GNU GPL v3 or later",
             "ProductName": "YARG Access",
-            "ProductVersion": "0.1.11.2",
+            "ProductVersion": "0.1.13.1",
             "OriginalFilename": "YargAccessLauncher.exe"
           }
         }
