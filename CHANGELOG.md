@@ -7,6 +7,10 @@
 - Fixed: two woodblock sounds, one for Beat Ticks and one for the editor's metronome, clashed after merging the upstream launcher; they are one now.
 - The installer now also asks for nvdaControllerClient64.dll when the installed mod uses it, as the upstream launcher does, and still treats prism.dll as optional.
 
+Known issues:
+
+- Some charts may not save properly in the Chart editor. Two cases are known: a .chart file with a different tick resolution (such as 480) can come out with every note at the wrong time, and a note can lose its hammer-on marking, so a hammer-on is saved as a strum. This comes from the upstream launcher's chart conversion, which this build has not changed. Keep a copy of a chart before you save over it.
+
 12/18/2026 (0.1.13):
 
 - The Chart editor help opens as a web page in its own window, like the Documents tab. Each topic has a heading and the steps, stem names, settings and keys are lists, so a screen reader moves through it by heading (H) and by list (L). The keys are grouped under a heading for each kind of key and each part. Escape closes it, and Open in browser shows it in your web browser. Without Edge WebView2 it shows as text, as before.
