@@ -1,13 +1,17 @@
 # Builds dist\YargAccessLauncher\YargAccessLauncher.exe (with prism.dll in _internal) and the release
 # zip dist\YargAccessLauncher-<version>.zip. Needs Go 1.26 or newer on PATH.
+# -SkipTests builds without running the tests (some of them read the songs in your own library).
+param([switch]$SkipTests)
 $ErrorActionPreference = "Stop"
 Set-Location "$PSScriptRoot\.."
 
 $version = (Select-String -Path internal\app\app.go -Pattern 'Version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 $out = "dist\YargAccessLauncher"
 
-go test ./...
-if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)" }
+if (-not $SkipTests) {
+    go test ./...
+    if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)" }
+}
 
 Push-Location cmd\YargAccessLauncher
 go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version $version --file-version $version
