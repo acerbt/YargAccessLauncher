@@ -117,7 +117,7 @@ func cueTick(s *Settings, tick int) float64 {
 }
 
 func TestOneOffBarKeepsMainLookAhead(t *testing.T) {
-	for _, odd := range [][2]int{{3, 4}, {5, 4}, {2, 4}, {6, 8}} {
+	for _, odd := range [][2]int{{3, 4}, {5, 4}, {2, 4}, {6, 8}, {6, 4}, {12, 8}, {3, 2}} {
 		for _, count := range []int{1, 2} {
 			for _, clip := range []bool{false, true} {
 				s := oddSettings(odd[0], odd[1], count, clip)
@@ -203,5 +203,32 @@ func TestSmartBarsReadFromConfig(t *testing.T) {
 	writeCfg(t, dir, "[YargAccess]\nLargerBars = \"clip\"\n")
 	if !ReadSettings(dir).SmartBars {
 		t.Fatal("SmartBars is on when it is not in the file")
+	}
+}
+
+// A song in 7/8 with one 4/4 bar: 4/4 is 8/8, a whole number of eighths, so it is a one-off bar. A 5/4 bar in 7/8 is
+// 10/8, also whole. A 7/8 song with a 15/16 bar is not (15/16 is 7.5 eighths).
+func TestOneOffBarInSevenEight(t *testing.T) {
+	chart := func(num, den int) *Settings {
+		m := &chartfile.TempoMap{Resolution: 480, Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
+			Signatures: []chartfile.Signature{{Tick: 0, Num: 7, Den: 8}, {Tick: 6720, Num: num, Den: den},
+				{Tick: 6720 + barLength(num, den, 480), Num: 7, Den: 8}}}
+		m.Finish()
+		s := DefaultSettings()
+		s.Tempo, s.LookAheadNote, s.LookAheadCount = m, "bar", 1
+		return s
+	}
+	for _, odd := range [][2]int{{4, 4}, {5, 4}} {
+		s := chart(odd[0], odd[1])
+		l := barLength(odd[0], odd[1], 480)
+		// The 7/8 bar after the odd one plays a 7/8 bar (1680 ticks, 1.75 s) ahead.
+		if got := s.Lead(s.Tempo.Time(6720+l+840), false); !closeTo(got, 1.75) {
+			t.Fatalf("%d/%d in 7/8: %v", odd[0], odd[1], got)
+		}
+	}
+	s := chart(15, 16)
+	l := barLength(15, 16, 480)
+	if _, one := s.oneOff(s.tallied(6720), barOf(s.tallied(6720), 6720+l+840)-1, 1); one {
+		t.Fatal("a 15/16 bar was taken for a one-off bar in 7/8")
 	}
 }
