@@ -10,7 +10,7 @@ import (
 // earlier. A bar longer than the bar before it is squeezed to fit (Larger Bar Handling: Compress) or its
 // sounds keep their spacing and the notes that do not fit are taken out of the chart (Clip, see ClipNotes).
 // A "bar" here is a tallied run of short bars: bars run together until they add up to three quarter notes.
-// With Smart Bar Handling, a one-off bar (see oneOff) is not squeezed or clipped: the sounds around it keep the main bar's look-ahead.
+// With Smart Bar Handling (Strict or Broad), a one-off bar (see oneOff) is not squeezed or clipped: the sounds around it keep the main bar's look-ahead.
 
 func resolution(t *chartfile.TempoMap) int {
 	if t == nil || t.Resolution <= 0 {
@@ -85,6 +85,9 @@ func (s *Settings) denominatorAt(tick int) int {
 // being squeezed or clipped to the odd bar. Every bar's sounds are then still in order and none run into
 // another bar's, as the shift is the same for the whole stretch. It returns the main bar's length in ticks.
 func (s *Settings) oneOff(bars []int, i, count int) (float64, bool) {
+	if s.SmartBarMode == "off" {
+		return 0, false
+	}
 	res := resolution(s.Tempo)
 	for k := i; k >= i-count && k >= 1; k-- {
 		if k+2 >= len(bars) {
@@ -103,6 +106,10 @@ func (s *Settings) oneOff(bars []int, i, count int) (float64, bool) {
 		}
 		den := s.denominatorAt(bars[k-1])
 		if den <= 0 || (4*res)%den != 0 {
+			continue
+		}
+		// Strict: the odd bar has the main bar's denominator itself, without converting.
+		if s.SmartBarMode == "strict" && s.denominatorAt(bars[k]) != den {
 			continue
 		}
 		beat := 4 * res / den
@@ -136,7 +143,7 @@ func (s *Settings) barLead(t float64, count int) float64 {
 	}
 	keep := li <= lj || s.LargerBars == "clip"
 	cue := bj + offset
-	if m, one := s.oneOff(s.tallied(at), i, count); s.SmartBars && one {
+	if m, one := s.oneOff(s.tallied(at), i, count); one {
 		cue = float64(at) - float64(count)*m
 	} else if !keep {
 		cue = bj + offset*lj/li
@@ -151,7 +158,7 @@ func (s *Settings) barClips(at, count int) bool {
 	if !ok || bj < 0 {
 		return false
 	}
-	if _, one := s.oneOff(s.tallied(at), i, count); s.SmartBars && one {
+	if _, one := s.oneOff(s.tallied(at), i, count); one {
 		return false
 	}
 	return li > lj && offset >= lj
