@@ -10,7 +10,7 @@ import (
 // earlier. A bar longer than the bar before it is squeezed to fit (Larger Bar Handling: Compress) or its
 // sounds keep their spacing and the notes that do not fit are taken out of the chart (Clip, see ClipNotes).
 // A "bar" here is a tallied run of short bars: bars run together until they add up to three quarter notes.
-// A one-off bar (see oneOff) is not squeezed or clipped: the sounds around it keep the main bar's look-ahead.
+// With Smart Bar Handling, a one-off bar (see oneOff) is not squeezed or clipped: the sounds around it keep the main bar's look-ahead.
 
 func resolution(t *chartfile.TempoMap) int {
 	if t == nil || t.Resolution <= 0 {
@@ -136,7 +136,7 @@ func (s *Settings) barLead(t float64, count int) float64 {
 	}
 	keep := li <= lj || s.LargerBars == "clip"
 	cue := bj + offset
-	if m, one := s.oneOff(s.tallied(at), i, count); one {
+	if m, one := s.oneOff(s.tallied(at), i, count); s.SmartBars && one {
 		cue = float64(at) - float64(count)*m
 	} else if !keep {
 		cue = bj + offset*lj/li
@@ -151,7 +151,7 @@ func (s *Settings) barClips(at, count int) bool {
 	if !ok || bj < 0 {
 		return false
 	}
-	if _, one := s.oneOff(s.tallied(at), i, count); one {
+	if _, one := s.oneOff(s.tallied(at), i, count); s.SmartBars && one {
 		return false
 	}
 	return li > lj && offset >= lj

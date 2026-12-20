@@ -31,7 +31,10 @@ type Settings struct {
 	// ToneHolds is Held Note Sound: Tone, not Noise.
 	ToneHolds bool
 	// LargerBars is Larger Bar Handling: "compress" or "clip". Only a bar Look-ahead uses it.
-	LargerBars   string
+	LargerBars string
+	// SmartBars is Smart Bar Handling: a single odd bar between bars of the same length keeps the main bar's
+	// look-ahead (see oneOff). Only a bar Look-ahead uses it.
+	SmartBars    bool
 	bars         []int
 	barsTempo    *chartfile.TempoMap
 	CueRepeats   bool
@@ -44,7 +47,7 @@ type Settings struct {
 
 // DefaultSettings is the mod's defaults.
 func DefaultSettings() *Settings {
-	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", BeatTicks: true, CallLength: 2,
+	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", SmartBars: true, BeatTicks: true, CallLength: 2,
 		Master: 1.0, Volumes: map[string]float64{}}
 }
 
@@ -113,6 +116,7 @@ func ReadSettings(gameDir string) *Settings {
 	s.BeatBySignature = get("BeatTickInterval", "chart") == "signature"
 	s.FollowSongKey = get("CueKey", "fixed") == "song"
 	s.ToneHolds = get("HoldSound", "noise") == "tone"
+	s.SmartBars = strings.ToLower(get("SmartBars", "true")) != "false"
 	if get("LargerBars", "compress") == "clip" {
 		s.LargerBars = "clip"
 	}

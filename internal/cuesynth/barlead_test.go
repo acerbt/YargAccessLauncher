@@ -162,9 +162,12 @@ func TestOneOffBarLeadIsMainBarLength(t *testing.T) {
 
 func TestOneOffBarNeedsMatchingBeat(t *testing.T) {
 	// A 7/8 bar is 3.5 beats of a song in 4/4, so it is not one: the 4/4 bar after it is squeezed as before.
-	s := oddSettings(7, 8, 1, false)
-	if got := s.Lead(s.Tempo.Time(7680+1680+960), false); closeTo(got, 2.0) {
-		t.Fatal("a 7/8 bar was taken for a one-off bar")
+	for _, odd := range [][2]int{{7, 8}, {15, 16}} {
+		s := oddSettings(odd[0], odd[1], 1, false)
+		l := barLength(odd[0], odd[1], 480)
+		if got := s.Lead(s.Tempo.Time(7680+l+960), false); closeTo(got, 2.0) {
+			t.Fatalf("a %d/%d bar was taken for a one-off bar", odd[0], odd[1])
+		}
 	}
 	// Two odd bars in a row are not one-off bars.
 	m := &chartfile.TempoMap{Resolution: 480, Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
@@ -174,5 +177,31 @@ func TestOneOffBarNeedsMatchingBeat(t *testing.T) {
 	d.Tempo, d.LookAheadNote, d.LookAheadCount = m, "bar", 1
 	if _, one := d.oneOff(d.tallied(7680), barOf(d.tallied(7680), 7680+1440), 1); one {
 		t.Fatal("two odd bars in a row were taken for one")
+	}
+}
+
+func TestSmartBarsOffHandlesOneOffBarAsBefore(t *testing.T) {
+	s := oddSettings(3, 4, 1, false)
+	s.SmartBars = false
+	// A 4/4 bar after a single 3/4 bar is squeezed into it again: beat 3 of the bar, 960 ticks in, is
+	// 960*1440/1920 = 720 ticks into the 3/4 bar, 1680 ticks ahead = 1.75 s.
+	if got := s.Lead(s.Tempo.Time(7680+1440+960), false); !closeTo(got, 1.75) {
+		t.Fatal(got)
+	}
+	s.LargerBars = "clip"
+	if !s.barClips(7680+1440+1500, 1) {
+		t.Fatal("Clip no longer clips with Smart Bar Handling off")
+	}
+}
+
+func TestSmartBarsReadFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	writeCfg(t, dir, "[YargAccess]\nSmartBars = false\n")
+	if ReadSettings(dir).SmartBars {
+		t.Fatal("SmartBars = false was not read")
+	}
+	writeCfg(t, dir, "[YargAccess]\nLargerBars = \"clip\"\n")
+	if !ReadSettings(dir).SmartBars {
+		t.Fatal("SmartBars is on when it is not in the file")
 	}
 }
