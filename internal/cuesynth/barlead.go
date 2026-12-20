@@ -10,6 +10,7 @@ import (
 // earlier. A bar longer than the bar before it is squeezed to fit (Larger Bar Handling: Compress) or its
 // sounds keep their spacing and the notes that do not fit are taken out of the chart (Clip, see ClipNotes).
 // A "bar" here is a tallied run of short bars: bars run together until they add up to three quarter notes.
+// A one-off bar (see oneOff) is not squeezed or clipped: the sounds around it keep the main bar's look-ahead.
 
 func resolution(t *chartfile.TempoMap) int {
 	if t == nil || t.Resolution <= 0 {
@@ -45,9 +46,10 @@ func (s *Settings) tallied(at int) []int {
 
 // barsAt is CueLead.BarsAt: the bar a tick is in (its length li and the tick's offset into it) and the bar
 // `count` bars before (its start bj and length lj; before the first bar it carries on at the first bar's length).
-func (s *Settings) barsAt(at, count int) (li, offset, bj, lj float64, ok bool) {
+// i is the bar's place in the tallied lines.
+func (s *Settings) barsAt(at, count int) (i int, li, offset, bj, lj float64, ok bool) {
 	bars := s.tallied(at)
-	i := barOf(bars, at)
+	i = barOf(bars, at)
 	if i+1 >= len(bars) {
 		return
 	}
@@ -60,7 +62,56 @@ func (s *Settings) barsAt(at, count int) (li, offset, bj, lj float64, ok bool) {
 		lj = float64(bars[1] - bars[0])
 		bj = float64(bars[0]) + float64(j)*lj
 	}
-	return li, offset, bj, lj, true
+	return i, li, offset, bj, lj, true
+}
+
+// denominatorAt is the time signature's denominator in force at a tick, 0 when there is none.
+func (s *Settings) denominatorAt(tick int) int {
+	den := 0
+	for _, sig := range s.Tempo.Signatures {
+		if sig.Tick > tick {
+			break
+		}
+		den = sig.Den
+	}
+	return den
+}
+
+// oneOff is CueLead.OneOffBar. A one-off bar is a single bar of another length between bars of the same
+// length, the main bar, that carry on before and after it (a 3/4 or 5/4 bar in a song in 4/4), and whose length
+// is a whole number of the main bar's beats, so a 7/8 bar in 4/4 is not one. Bar i is one of a one-off bar's
+// bars when it is that bar or one of the `count` bars after it, the bars whose sounds fall in or after it.
+// Those bars' sounds play the main bar's length ahead (count times it), keeping their spacing, instead of
+// being squeezed or clipped to the odd bar. Every bar's sounds are then still in order and none run into
+// another bar's, as the shift is the same for the whole stretch. It returns the main bar's length in ticks.
+func (s *Settings) oneOff(bars []int, i, count int) (float64, bool) {
+	res := resolution(s.Tempo)
+	for k := i; k >= i-count && k >= 1; k-- {
+		if k+2 >= len(bars) {
+			continue
+		}
+		m := bars[k] - bars[k-1]
+		if bars[k+1]-bars[k] == m || bars[k+2]-bars[k+1] != m {
+			continue
+		}
+		// The main bar carries on both sides: two bars before and after, where there are bars.
+		if k >= 2 && bars[k-1]-bars[k-2] != m {
+			continue
+		}
+		if k+3 < len(bars) && bars[k+3]-bars[k+2] != m {
+			continue
+		}
+		den := s.denominatorAt(bars[k-1])
+		if den <= 0 || (4*res)%den != 0 {
+			continue
+		}
+		beat := 4 * res / den
+		if (bars[k+1]-bars[k])%beat != 0 || m%beat != 0 {
+			continue
+		}
+		return float64(m), true
+	}
+	return 0, false
 }
 
 // timeAt is a tick's time, which may be before the first tick: the first tempo carries on.
@@ -79,13 +130,15 @@ func (s *Settings) barLead(t float64, count int) float64 {
 		return 2.0 * float64(count)
 	}
 	at := s.Tempo.TickAt(t)
-	li, offset, bj, lj, ok := s.barsAt(at, count)
+	i, li, offset, bj, lj, ok := s.barsAt(at, count)
 	if !ok {
 		return 2.0 * float64(count)
 	}
 	keep := li <= lj || s.LargerBars == "clip"
 	cue := bj + offset
-	if !keep {
+	if m, one := s.oneOff(s.tallied(at), i, count); one {
+		cue = float64(at) - float64(count)*m
+	} else if !keep {
 		cue = bj + offset*lj/li
 	}
 	return math.Max(0.0, s.Tempo.Time(at)-s.timeAt(cue))
@@ -94,8 +147,11 @@ func (s *Settings) barLead(t float64, count int) float64 {
 // barClips is CueLead.BarClips: with Clip, whether the note at a tick does not fit, because its bar is
 // longer than the bar `count` bars before and it falls past the end of that bar.
 func (s *Settings) barClips(at, count int) bool {
-	li, offset, bj, lj, ok := s.barsAt(at, count)
+	i, li, offset, bj, lj, ok := s.barsAt(at, count)
 	if !ok || bj < 0 {
+		return false
+	}
+	if _, one := s.oneOff(s.tallied(at), i, count); one {
 		return false
 	}
 	return li > lj && offset >= lj

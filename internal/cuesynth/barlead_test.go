@@ -90,3 +90,89 @@ func TestBarSettingsRead(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// 4/4 with one odd bar: bars of 1920 ticks, the odd one at tick 7680 (4 bars in).
+func oddChart(num, den int) *chartfile.TempoMap {
+	m := &chartfile.TempoMap{Resolution: 480,
+		Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
+		Signatures: []chartfile.Signature{{Tick: 0, Num: 4, Den: 4}, {Tick: 7680, Num: num, Den: den},
+			{Tick: 7680 + barLength(num, den, 480), Num: 4, Den: 4}}}
+	m.Finish()
+	return m
+}
+
+func oddSettings(num, den, count int, clip bool) *Settings {
+	s := DefaultSettings()
+	s.Tempo = oddChart(num, den)
+	s.LookAheadNote, s.DrumLookAheadNote, s.LookAheadCount = "bar", "bar", count
+	if clip {
+		s.LargerBars = "clip"
+	}
+	return s
+}
+
+// A note's sound is played at its tick less the look-ahead.
+func cueTick(s *Settings, tick int) float64 {
+	return float64(s.Tempo.TickAt(s.Tempo.Time(tick) - s.Lead(s.Tempo.Time(tick), false)))
+}
+
+func TestOneOffBarKeepsMainLookAhead(t *testing.T) {
+	for _, odd := range [][2]int{{3, 4}, {5, 4}, {2, 4}, {6, 8}} {
+		for _, count := range []int{1, 2} {
+			for _, clip := range []bool{false, true} {
+				s := oddSettings(odd[0], odd[1], count, clip)
+				// The sounds are in the notes' order, none squeezed together or played at the same moment,
+				// and no note is clipped.
+				prev := -1e9
+				for tick := 3840; tick < 7680+4*1920; tick += 120 {
+					c := cueTick(s, tick)
+					if c <= prev {
+						t.Fatalf("%d/%d count %d clip %v: the sound of tick %d at %v is not after %v", odd[0], odd[1], count, clip, tick, c, prev)
+					}
+					prev = c
+					if s.barClips(tick, count) {
+						t.Fatalf("%d/%d count %d: tick %d is clipped", odd[0], odd[1], count, tick)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestOneOffBarLeadIsMainBarLength(t *testing.T) {
+	s := oddSettings(5, 4, 1, false)
+	// The 5/4 bar is 2400 ticks; a note in it plays one 4/4 bar (1920 ticks, 2 s) ahead, not squeezed.
+	if got := s.Lead(s.Tempo.Time(7680+2000), false); !closeTo(got, 2.0) {
+		t.Fatal(got)
+	}
+	// So does a note in the 4/4 bar after it.
+	if got := s.Lead(s.Tempo.Time(7680+2400+960), false); !closeTo(got, 2.0) {
+		t.Fatal(got)
+	}
+	// Three bars on, the usual look-ahead of the bar before.
+	if got := s.Lead(s.Tempo.Time(7680+2400+3*1920+960), false); !closeTo(got, 2.0) {
+		t.Fatal(got)
+	}
+	s3 := oddSettings(3, 4, 1, false)
+	// A 4/4 bar after a 3/4 one plays the main bar ahead, where it used to be squeezed into the 3/4 bar.
+	if got := s3.Lead(s3.Tempo.Time(7680+1440+960), false); !closeTo(got, 2.0) {
+		t.Fatal(got)
+	}
+}
+
+func TestOneOffBarNeedsMatchingBeat(t *testing.T) {
+	// A 7/8 bar is 3.5 beats of a song in 4/4, so it is not one: the 4/4 bar after it is squeezed as before.
+	s := oddSettings(7, 8, 1, false)
+	if got := s.Lead(s.Tempo.Time(7680+1680+960), false); closeTo(got, 2.0) {
+		t.Fatal("a 7/8 bar was taken for a one-off bar")
+	}
+	// Two odd bars in a row are not one-off bars.
+	m := &chartfile.TempoMap{Resolution: 480, Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
+		Signatures: []chartfile.Signature{{Tick: 0, Num: 4, Den: 4}, {Tick: 7680, Num: 3, Den: 4}, {Tick: 7680 + 2880, Num: 4, Den: 4}}}
+	m.Finish()
+	d := DefaultSettings()
+	d.Tempo, d.LookAheadNote, d.LookAheadCount = m, "bar", 1
+	if _, one := d.oneOff(d.tallied(7680), barOf(d.tallied(7680), 7680+1440), 1); one {
+		t.Fatal("two odd bars in a row were taken for one")
+	}
+}

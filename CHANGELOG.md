@@ -1,5 +1,9 @@
 # Changelog
 
+12/20/2026 (0.1.13.2):
+
+- The song preview and the Chart editor's sounds follow the mod's new rule for a Bar Look-ahead: a single odd bar in a steady song, such as one bar of 3/4 or 5/4 among bars of 4/4, is no longer squeezed or clipped. The sounds in it and just after it play one main bar ahead, keeping their spacing. A bar that is not a whole number of the main bar's beats long, such as 7/8 in 4/4, is handled as before.
+
 12/19/2026 (0.1.13.1):
 
 - Acer's build of the launcher now includes the upstream launcher's 0.1.12 and 0.1.13 releases, below: the Chart editor tab and its help, an Open folder button on the Settings tab, and the fix that copies nvdaControllerClient64.dll when installing or updating the mod. This build already did that last one, from 0.1.11.1, and keeps prism.dll as well.
