@@ -138,8 +138,8 @@ func TestTickDefaultIsABBBWithNoPatterns(t *testing.T) {
 }
 
 func TestTickSetFileRoundTrip(t *testing.T) {
-	set := setWith("wave=Square\nms=30\nA=frequency hz=900 db=-3\nB=sample db=-6 file=my click.wav\nC=frequency\nD=frequency hz=440\ndefault=AB\n7/8=ABCBCBC\n12/8=A--B--A--B--\nbad=ABC\n5/4=XYZ\n")
-	if set.Wave != "square" || set.Ms != 30 || set.Sounds[0] != (TickSound{false, 900, -3, ""}) || set.Sounds[1].File != "my click.wav" || !set.Sounds[1].Sample {
+	set := setWith("wave=Square\nms=30\nvolume=-3\nrelative=-6\nA=frequency hz=900 db=-9\nB=sample file=my click.wav\nC=frequency\nD=frequency hz=440\ndefault=AB\n7/8=ABCBCBC\n12/8=A--B--A--B--\nbad=ABC\n5/4=XYZ\n")
+	if set.Wave != "square" || set.Ms != 30 || set.Sounds[0] != (TickSound{false, 900, ""}) || set.Volume != -3 || set.Relative != -6 || set.Sounds[1].File != "my click.wav" || !set.Sounds[1].Sample {
 		t.Fatalf("%+v %s %v", set.Sounds, set.Wave, set.Ms)
 	}
 	if set.Default != "AB" || set.Patterns["7/8"] != "ABCBCBC" || set.Patterns["12/8"] != "A--B--A--B--" || len(set.Patterns) != 2 {
@@ -177,7 +177,7 @@ func TestTickRenderSources(t *testing.T) {
 	set := WoodblockSet()
 	for _, src := range TickWaves {
 		set.Wave = src
-		set.Sounds[1] = TickSound{false, 700, -6, ""}
+		set.Sounds[1] = TickSound{false, 700, ""}
 		d := set.Render(1, "")
 		if len(d) < 100 {
 			t.Fatal(src, len(d))
@@ -191,11 +191,11 @@ func TestTickRenderSources(t *testing.T) {
 		}
 	}
 	// A sample that is not there falls back to the stock woodblock, never silence.
-	set.Sounds[1] = TickSound{true, 0, 0, "nothing.wav"}
+	set.Sounds[1] = TickSound{true, 0, "nothing.wav"}
 	if d := set.Render(1, t.TempDir()); len(d) < 100 {
 		t.Fatal("fallback")
 	}
-	set.Sounds[1] = TickSound{true, 0, 0, "../x.wav"}
+	set.Sounds[1] = TickSound{true, 0, "../x.wav"}
 	if d := set.Render(1, t.TempDir()); len(d) < 100 {
 		t.Fatal("path fallback")
 	}
@@ -230,7 +230,8 @@ func TestTickSampleWav(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := WoodblockSet()
-	set.Sounds[2] = TickSound{true, 0, -6, "tick.wav"}
+	set.Sounds[2] = TickSound{true, 0, "tick.wav"}
+	set.Relative = -6
 	d := set.Render(2, dir)
 	// 200 frames at 22050 Hz are about 400 frames at 44100 Hz, set to the sound's peak (-6 dB of 0.8).
 	if len(d) < 390 || len(d) > 410 {
@@ -313,7 +314,7 @@ func TestTickCloneAndSignatures(t *testing.T) {
 }
 
 func TestTickSharedWaveAndLength(t *testing.T) {
-	set := setWith("wave=square\nms=40\nA=frequency hz=500 db=0\nB=frequency hz=500 db=0\n")
+	set := setWith("wave=square\nms=40\nA=frequency hz=500\nB=frequency hz=500\n")
 	a, b := set.Render(0, ""), set.Render(1, "")
 	// Every frequency has the set's one wave and length: 40 ms at 44100 Hz.
 	if len(a) != 1764 || len(b) != 1764 {
@@ -325,5 +326,24 @@ func TestTickSharedWaveAndLength(t *testing.T) {
 	}
 	if set.Wave = "nonsense"; ParseTickSet("x", "wave=nonsense\n").Wave != "woodblock" {
 		t.Fatal("an unknown wave is ignored")
+	}
+}
+
+func TestTickGlobalVolumeAndRelative(t *testing.T) {
+	set := setWith("wave=sine\nms=40\nvolume=-6\nrelative=-6\nA=frequency hz=500\nB=frequency hz=500\nC=frequency hz=500\n")
+	peak := func(d []float64) float64 {
+		p := 0.0
+		for _, v := range d {
+			p = math.Max(p, math.Abs(v))
+		}
+		return p
+	}
+	a, b, c := peak(set.Render(0, "")), peak(set.Render(1, "")), peak(set.Render(2, ""))
+	// A is at the set's volume, B and C 6 dB under it.
+	if math.Abs(a-0.8*math.Pow(10, -6.0/20)) > 0.01 || math.Abs(b-a*math.Pow(10, -6.0/20)) > 0.01 || math.Abs(b-c) > 0.001 {
+		t.Fatal(a, b, c)
+	}
+	if got := ParseTickSet("x", set.Text()); got.Volume != -6 || got.Relative != -6 {
+		t.Fatal(got.Volume, got.Relative)
 	}
 }

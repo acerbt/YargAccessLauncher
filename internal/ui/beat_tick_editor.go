@@ -42,7 +42,6 @@ type tickRow struct {
 	fileLabel *walk.Label
 	file      *walk.LineEdit
 	browse    *walk.PushButton
-	db        *walk.NumberEdit
 }
 
 type tickEditor struct {
@@ -64,6 +63,8 @@ type tickEditor struct {
 	wave    *walk.ComboBox
 	msRow   *walk.Composite
 	ms      *walk.NumberEdit
+	vol     *walk.NumberEdit
+	rel     *walk.NumberEdit
 	sig     *walk.ComboBox
 	letters *walk.LineEdit
 	list    *ReportList
@@ -170,16 +171,6 @@ func (e *tickEditor) run() {
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.file, 1)
 		t.browse = button(r, "Browse...", func() { e.browseSample(i) })
 		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
-
-		r = row(left)
-		label(r, "Tick "+letter+" volume in dB:")
-		t.db = must(walk.NewNumberEdit(r))
-		t.db.SetDecimals(1)
-		t.db.SetRange(-60, 3)
-		t.db.SetSpinButtonsVisible(true)
-		name(t.db, "Tick "+letter+" volume in dB")
-		nameChild(t.db, "Edit", "Tick "+letter+" volume in dB")
-		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.db, 1)
 	}
 
 	// After the last tick, the waveform and length of every tick that is a frequency; they show only when one is.
@@ -196,6 +187,26 @@ func (e *tickEditor) run() {
 	name(e.ms, "Length of the frequencies in milliseconds")
 	nameChild(e.ms, "Edit", "Length of the frequencies in milliseconds")
 	e.msRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.ms, 1)
+
+	// The volume of the whole metronome, and what B, C and D are relative to A, so that they are always that much quieter.
+	vr := row(left)
+	label(vr, "Volume of the metronome in dB:")
+	e.vol = must(walk.NewNumberEdit(vr))
+	e.vol.SetDecimals(1)
+	e.vol.SetRange(-60, 3)
+	e.vol.SetSpinButtonsVisible(true)
+	name(e.vol, "Volume of the metronome in dB")
+	nameChild(e.vol, "Edit", "Volume of the metronome in dB")
+	vr.Layout().(*walk.BoxLayout).SetStretchFactor(e.vol, 1)
+	rr := row(left)
+	label(rr, "Volume of ticks B, C and D relative to A in dB:")
+	e.rel = must(walk.NewNumberEdit(rr))
+	e.rel.SetDecimals(1)
+	e.rel.SetRange(-60, 12)
+	e.rel.SetSpinButtonsVisible(true)
+	name(e.rel, "Volume of ticks B, C and D relative to A in dB")
+	nameChild(e.rel, "Edit", "Volume of ticks B, C and D relative to A in dB")
+	rr.Layout().(*walk.BoxLayout).SetStretchFactor(e.rel, 1)
 
 	// Right: the patterns.
 	label(right, "Patterns (a tick for each count of the bar):")
@@ -263,7 +274,6 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 			t.source.SetCurrentIndex(0)
 		}
 		t.hz.SetValue(s.Hz)
-		t.db.SetValue(s.Db)
 		t.file.SetText(s.File)
 		e.showTick(i)
 	}
@@ -273,6 +283,8 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 		}
 	}
 	e.ms.SetValue(p.Ms)
+	e.vol.SetValue(p.Volume)
+	e.rel.SetValue(p.Relative)
 	e.showWave()
 	e.refreshList()
 	e.loadPattern("Default")
@@ -315,11 +327,12 @@ func (e *tickEditor) collect() *cuesynth.TickSet {
 		p.Wave = cuesynth.TickWaves[k]
 	}
 	p.Ms = e.ms.Value()
+	p.Volume, p.Relative = e.vol.Value(), e.rel.Value()
 	for i := range e.tick {
 		t := &e.tick[i]
 		s := &p.Sounds[i]
 		s.Sample = t.source.CurrentIndex() == tickSampleKind
-		s.Hz, s.Db = t.hz.Value(), t.db.Value()
+		s.Hz = t.hz.Value()
 		s.File = ""
 		if s.Sample {
 			s.File = strings.TrimSpace(t.file.Text())

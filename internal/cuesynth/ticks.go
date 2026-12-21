@@ -21,9 +21,11 @@ import (
 //
 //	wave=sine
 //	ms=20
-//	A=frequency hz=1050 db=0
-//	B=frequency hz=700 db=-6
-//	C=sample db=-3 file=click.wav
+//	volume=0
+//	relative=-6
+//	A=frequency hz=1050
+//	B=frequency hz=700
+//	C=sample file=click.wav
 //	default=AB
 //	7/8=ABCBCBC
 //
@@ -48,7 +50,6 @@ const MaxTickPattern = 32
 type TickSound struct {
 	Sample bool // a WAV file, not a frequency
 	Hz     float64
-	Db     float64
 	File   string
 }
 
@@ -56,21 +57,25 @@ type TickSound struct {
 type TickSet struct {
 	Name string
 	// Wave is the wave of every frequency sound, and Ms their length in milliseconds (a woodblock has a length of its own).
-	Wave     string
-	Ms       float64
-	Sounds   [TickSlots]TickSound
-	Default  string
-	Patterns map[string]string // "7/8" -> "ABCBCBC"
+	Wave string
+	Ms   float64
+	// Volume is the whole set's level in dB, and Relative the gain in dB that B, C and D have relative to A, as in a DAW's metronome
+	// settings: with 0 and -6, B, C and D are always 6 dB below A.
+	Volume, Relative float64
+	Sounds           [TickSlots]TickSound
+	Default          string
+	Patterns         map[string]string // "7/8" -> "ABCBCBC"
 }
 
 // WoodblockSet is the stock set: A is the bar's block and B the beat's, as Beat Ticks always sounded, and C and D are two more
 // blocks, lower and higher, for patterns that use them.
 func WoodblockSet() *TickSet {
 	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Patterns: map[string]string{}}
-	t.Sounds[0] = TickSound{false, 1050, 0, ""}
-	t.Sounds[1] = TickSound{false, 700, -3.3, ""}
-	t.Sounds[2] = TickSound{false, 850, -2, ""}
-	t.Sounds[3] = TickSound{false, 500, -4, ""}
+	t.Sounds[0] = TickSound{false, 1050, ""}
+	t.Sounds[1] = TickSound{false, 700, ""}
+	t.Sounds[2] = TickSound{false, 850, ""}
+	t.Sounds[3] = TickSound{false, 500, ""}
+	t.Relative = -3.3
 	return t
 }
 
@@ -155,6 +160,14 @@ func ParseTickSet(name, text string) *TickSet {
 			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				t.Ms = math.Max(2, math.Min(250, f))
 			}
+		case key == "VOLUME" || key == "RELATIVE":
+			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				if key == "VOLUME" {
+					t.Volume = math.Max(-60, math.Min(3, f))
+				} else {
+					t.Relative = math.Max(-60, math.Min(12, f))
+				}
+			}
 		case key == "DEFAULT":
 			val = strings.ToUpper(val)
 			if IsTickPattern(val) {
@@ -173,7 +186,7 @@ func ParseTickSet(name, text string) *TickSet {
 	return t
 }
 
-// parseTickSound reads a sound's line: frequency or sample, then hz= and db= in any order. The file name is last and runs to the end
+// parseTickSound reads a sound's line: frequency or sample, then hz=. The file name is last and runs to the end
 // of the line.
 func parseTickSound(s *TickSound, val string) {
 	file := ""
@@ -202,8 +215,6 @@ func parseTickSound(s *TickSound, val string) {
 		switch strings.ToLower(k) {
 		case "hz":
 			s.Hz = math.Max(40, math.Min(12000, f))
-		case "db":
-			s.Db = math.Max(-60, math.Min(3, f))
 		}
 	}
 }
@@ -216,6 +227,8 @@ func (t *TickSet) Text() string {
 	b.WriteString("# A beat tick sound: four sounds, A to D, and which plays on each count of a bar.\n")
 	b.WriteString("wave=" + t.Wave + "\n")
 	b.WriteString("ms=" + tickNum(t.Ms) + "\n")
+	b.WriteString("volume=" + tickNum(t.Volume) + "\n")
+	b.WriteString("relative=" + tickNum(t.Relative) + "\n")
 	for i, s := range t.Sounds {
 		kind := "frequency"
 		if s.Sample {
@@ -225,7 +238,6 @@ func (t *TickSet) Text() string {
 		if !s.Sample {
 			b.WriteString(" hz=" + tickNum(s.Hz))
 		}
-		b.WriteString(" db=" + tickNum(s.Db))
 		if s.Sample {
 			b.WriteString(" file=" + s.File)
 		}
@@ -314,7 +326,7 @@ func SaveTickSet(dir string, t *TickSet) error {
 // Render is one slot's sound. A sample that cannot be read is the stock woodblock's sound in that place, so a set is never silent.
 func (t *TickSet) Render(slot int, dir string) []float64 {
 	s := t.Sounds[slot]
-	peak := math.Min(0.98, 0.8*math.Pow(10, s.Db/20))
+	peak := t.peak(slot)
 	var d []float64
 	switch {
 	case s.Sample:
@@ -330,7 +342,16 @@ func (t *TickSet) Render(slot int, dir string) []float64 {
 		return d
 	}
 	w := WoodblockSet().Sounds[slot]
-	return woodblock(w.Hz, math.Min(0.98, 0.8*math.Pow(10, w.Db/20)), int64(63+slot))
+	return woodblock(w.Hz, peak, int64(63+slot))
+}
+
+// peak is a slot's level: 0 dB is 0.8, and no sound goes above 0.98.
+func (t *TickSet) peak(slot int) float64 {
+	db := t.Volume
+	if slot > 0 {
+		db += t.Relative
+	}
+	return math.Min(0.98, 0.8*math.Pow(10, db/20))
 }
 
 // tickWave is a plain wave at a flat level for its length, with a short fade in and out against clicks, as a DAW's metronome beep
