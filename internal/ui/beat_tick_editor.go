@@ -20,10 +20,14 @@ import (
 // UserData\YargAccessBeatTicks in the game folder (its WAV samples in the Samples folder there), which the mod lists in its
 // Beat Tick Sound setting after the stock woodblock, and the song preview reads for the same setting.
 
-// tickSourceNames are the kinds of sound a tick can have, in the order of cuesynth.TickSources.
-var tickSourceNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave", "Sample file"}
+// Each tick is a frequency or a sample, as in a DAW's metronome settings; every frequency has the one waveform and length. The
+// waveform names are in the order of cuesynth.TickWaves.
+var (
+	tickKindNames = []string{"Frequency", "Sample file"}
+	tickWaveNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave"}
+)
 
-const tickSampleSource = 5
+const tickSampleKind = 1
 
 var (
 	tickSigChoices = []string{"Default", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "12/8", "2/2", "3/2"}
@@ -38,8 +42,6 @@ type tickRow struct {
 	fileLabel *walk.Label
 	file      *walk.LineEdit
 	browse    *walk.PushButton
-	msLabel   *walk.Label
-	ms        *walk.NumberEdit
 	db        *walk.NumberEdit
 }
 
@@ -58,6 +60,10 @@ type tickEditor struct {
 	profile *walk.ComboBox
 
 	tick    [cuesynth.TickSlots]tickRow
+	waveRow *walk.Composite
+	wave    *walk.ComboBox
+	msRow   *walk.Composite
+	ms      *walk.NumberEdit
 	sig     *walk.ComboBox
 	letters *walk.LineEdit
 	list    *ReportList
@@ -140,7 +146,7 @@ func (e *tickEditor) run() {
 		letter := string(rune('A' + i))
 		t := &e.tick[i]
 		r = row(left)
-		t.source = dropDown(r, "Tick "+letter+" sound:", tickSourceNames)
+		t.source = dropDown(r, "Tick "+letter+" is a:", tickKindNames)
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.source, 1)
 		t.source.CurrentIndexChanged().Attach(func() { e.showTick(i) })
 
@@ -166,16 +172,6 @@ func (e *tickEditor) run() {
 		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
 
 		r = row(left)
-		t.msLabel = label(r, "Tick "+letter+" length in milliseconds:")
-		t.ms = must(walk.NewNumberEdit(r))
-		t.ms.SetDecimals(0)
-		t.ms.SetRange(2, 250)
-		t.ms.SetSpinButtonsVisible(true)
-		name(t.ms, "Tick "+letter+" length in milliseconds")
-		nameChild(t.ms, "Edit", "Tick "+letter+" length in milliseconds")
-		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.ms, 1)
-
-		r = row(left)
 		label(r, "Tick "+letter+" volume in dB:")
 		t.db = must(walk.NewNumberEdit(r))
 		t.db.SetDecimals(1)
@@ -185,6 +181,21 @@ func (e *tickEditor) run() {
 		nameChild(t.db, "Edit", "Tick "+letter+" volume in dB")
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.db, 1)
 	}
+
+	// After the last tick, the waveform and length of every tick that is a frequency; they show only when one is.
+	e.waveRow = row(left)
+	e.wave = dropDown(e.waveRow, "Waveform of the frequencies:", tickWaveNames)
+	e.waveRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.wave, 1)
+	e.wave.CurrentIndexChanged().Attach(e.showWave)
+	e.msRow = row(left)
+	label(e.msRow, "Length of the frequencies in milliseconds:")
+	e.ms = must(walk.NewNumberEdit(e.msRow))
+	e.ms.SetDecimals(0)
+	e.ms.SetRange(2, 250)
+	e.ms.SetSpinButtonsVisible(true)
+	name(e.ms, "Length of the frequencies in milliseconds")
+	nameChild(e.ms, "Edit", "Length of the frequencies in milliseconds")
+	e.msRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.ms, 1)
 
 	// Right: the patterns.
 	label(right, "Patterns (a tick for each count of the bar):")
@@ -246,55 +257,71 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 	for i := range e.tick {
 		t := &e.tick[i]
 		s := p.Sounds[i]
-		idx := 0
-		for k, src := range cuesynth.TickSources {
-			if src == s.Source {
-				idx = k
-			}
+		if s.Sample {
+			t.source.SetCurrentIndex(tickSampleKind)
+		} else {
+			t.source.SetCurrentIndex(0)
 		}
-		t.source.SetCurrentIndex(idx)
 		t.hz.SetValue(s.Hz)
-		t.ms.SetValue(s.Ms)
 		t.db.SetValue(s.Db)
 		t.file.SetText(s.File)
 		e.showTick(i)
 	}
+	for k, w := range cuesynth.TickWaves {
+		if w == p.Wave {
+			e.wave.SetCurrentIndex(k)
+		}
+	}
+	e.ms.SetValue(p.Ms)
+	e.showWave()
 	e.refreshList()
 	e.loadPattern("Default")
 }
 
-// showTick shows the boxes a tick's kind of sound has: a frequency for a woodblock or a wave (and a length for a wave), or a file
-// for a sample.
+// showTick shows the boxes a tick's kind has: a frequency, or a file for a sample.
 func (e *tickEditor) showTick(i int) {
 	t := &e.tick[i]
-	idx := t.source.CurrentIndex()
-	sample := idx == tickSampleSource
-	wave := idx > 0 && !sample
+	sample := t.source.CurrentIndex() == tickSampleKind
 	t.hzLabel.SetVisible(!sample)
 	t.hz.SetVisible(!sample)
 	t.noteBtn.SetVisible(!sample)
 	t.fileLabel.SetVisible(sample)
 	t.file.SetVisible(sample)
 	t.browse.SetVisible(sample)
-	t.msLabel.SetVisible(wave)
-	t.ms.SetVisible(wave)
+	e.showWave()
+}
+
+// showWave shows the waveform when any tick is a frequency, and the length too unless the waveform is the woodblock, which has a
+// length of its own.
+func (e *tickEditor) showWave() {
+	if e.wave == nil || e.msRow == nil {
+		return
+	}
+	anyFreq := false
+	for i := range e.tick {
+		if e.tick[i].source != nil && e.tick[i].source.CurrentIndex() != tickSampleKind {
+			anyFreq = true
+		}
+	}
+	e.waveRow.SetVisible(anyFreq)
+	e.msRow.SetVisible(anyFreq && e.wave.CurrentIndex() > 0)
 }
 
 // collect is the profile as the controls show it.
 func (e *tickEditor) collect() *cuesynth.TickSet {
 	p := e.set.Clone()
 	p.Name = e.name
+	if k := e.wave.CurrentIndex(); k >= 0 && k < len(cuesynth.TickWaves) {
+		p.Wave = cuesynth.TickWaves[k]
+	}
+	p.Ms = e.ms.Value()
 	for i := range e.tick {
 		t := &e.tick[i]
-		idx := t.source.CurrentIndex()
-		if idx < 0 || idx >= len(cuesynth.TickSources) {
-			idx = 0
-		}
 		s := &p.Sounds[i]
-		s.Source = cuesynth.TickSources[idx]
-		s.Hz, s.Ms, s.Db = t.hz.Value(), t.ms.Value(), t.db.Value()
+		s.Sample = t.source.CurrentIndex() == tickSampleKind
+		s.Hz, s.Db = t.hz.Value(), t.db.Value()
 		s.File = ""
-		if idx == tickSampleSource {
+		if s.Sample {
 			s.File = strings.TrimSpace(t.file.Text())
 		}
 	}
@@ -597,7 +624,7 @@ func (e *tickEditor) onPlay() {
 func (e *tickEditor) onSave() {
 	p := e.collect()
 	for i, s := range p.Sounds {
-		if s.Source == "sample" && s.File == "" {
+		if s.Sample && s.File == "" {
 			errorBox(e.dlg, "Tick "+string(rune('A'+i))+" is a sample file. Browse for its WAV file first.", "Beat tick editor")
 			e.tick[i].browse.SetFocus()
 			return
