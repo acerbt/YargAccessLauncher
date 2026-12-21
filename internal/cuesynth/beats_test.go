@@ -297,3 +297,16 @@ func TestTickPatternText(t *testing.T) {
 		t.Fatal("a refused text changes nothing")
 	}
 }
+
+func TestTickCloneAndSignatures(t *testing.T) {
+	set := setWith("7/8=ABCBCBC\n4/4=ABBB\n12/8=A\n")
+	c := set.Clone()
+	c.Patterns["3/4"] = "AB"
+	c.Sounds[0].Hz = 1
+	if len(set.Patterns) != 3 || set.Sounds[0].Hz == 1 {
+		t.Fatal("a clone shares nothing")
+	}
+	if got := strings.Join(set.Signatures(), " "); got != "4/4 7/8 12/8" {
+		t.Fatal(got)
+	}
+}

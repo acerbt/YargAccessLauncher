@@ -3,256 +3,326 @@ package ui
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
-	"strconv"
+	"regexp"
 	"strings"
 
 	"github.com/lxn/walk"
-	"github.com/lxn/win"
 
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/bass"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/chartedit/sound"
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/cuesynth"
-	"github.com/MichaelJohann1/YargAccessLauncher/internal/speech"
 )
 
-const beatTickHelp = "A beat tick sound has four sounds, A to D. For each time signature a pattern says which of them plays on each " +
-	"count of a bar: ABBB for 4/4, ABCBCBC for 7/8, and a dash for a count with no tick. A time signature with no pattern below uses " +
-	"the default pattern, and with none of those it is an A and then B on every other count, as Beat Ticks always sounded. A pattern " +
-	"shorter than the bar starts again; a longer one is cut off. Choose the sound with Beat Tick Sound in the mod's settings or in a " +
-	"preset. The stock woodblock can't be changed, so Save asks for a name."
+// The beat tick editor: the mod's Beat Tick Sound profiles, laid out like a DAW's metronome settings. Each profile is a file in
+// UserData\YargAccessBeatTicks in the game folder (its WAV samples in the Samples folder there), which the mod lists in its
+// Beat Tick Sound setting after the stock woodblock, and the song preview reads for the same setting.
 
-// tickSourceNames are the kinds of sound a slot can have, in the order of cuesynth.TickSources.
+// tickSourceNames are the kinds of sound a tick can have, in the order of cuesynth.TickSources.
 var tickSourceNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave", "Sample file"}
 
-// tickEditor is the Beat tick sounds window: one set at a time, as the files in UserData\YargAccessBeatTicks.
+const tickSampleSource = 5
+
+var (
+	tickSigChoices = []string{"Default", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "12/8", "2/2", "3/2"}
+	tickSigPattern = regexp.MustCompile(`^(\d{1,2})\s*/\s*(\d{1,2})$`)
+)
+
+type tickRow struct {
+	source    *walk.ComboBox
+	hzLabel   *walk.Label
+	hz        *walk.NumberEdit
+	noteBtn   *walk.PushButton
+	fileLabel *walk.Label
+	file      *walk.LineEdit
+	browse    *walk.PushButton
+	msLabel   *walk.Label
+	ms        *walk.NumberEdit
+	db        *walk.NumberEdit
+}
+
 type tickEditor struct {
-	dlg      *walk.Dialog
-	gameDir  string
-	dir      string
-	files    []string // the sets on disk; the list in the window has the stock woodblock first
-	pick     *walk.ComboBox
-	current  string // the set shown: cuesynth.TickBuiltin or a file's name
-	source   [cuesynth.TickSlots]*walk.ComboBox
-	hz       [cuesynth.TickSlots]*walk.LineEdit
-	db       [cuesynth.TickSlots]*walk.LineEdit
-	ms       [cuesynth.TickSlots]*walk.LineEdit
-	file     [cuesynth.TickSlots]*walk.LineEdit
-	def      *walk.LineEdit
-	patterns *walk.TextEdit
-	barSig   *walk.LineEdit
-	loading  bool
+	w       *MainWindow
+	dlg     *walk.Dialog
+	gameDir string
+	dir     string
+	set     *cuesynth.TickSet // the profile being edited: its patterns are kept here, its sounds are read from the boxes
+	saved   string
+
+	// name is the profile being edited; names are all the profiles, as the Profile list shows them.
+	name    string
+	names   []string
+	loading bool
+	profile *walk.ComboBox
+
+	tick    [cuesynth.TickSlots]tickRow
+	sig     *walk.ComboBox
+	letters *walk.LineEdit
+	list    *ReportList
 }
 
-// tickField is a label and a small text box after it.
-func tickField(r walk.Container, shown, accessible string, width int) *walk.LineEdit {
-	label(r, shown)
-	ed := must(walk.NewLineEdit(r))
-	name(ed, accessible)
-	if width > 0 {
-		ed.SetMinMaxSize(walk.Size{Width: width}, walk.Size{Width: width})
+// openFolder opens the folder of the profile files, making it first so there is a folder to open.
+func (e *tickEditor) openFolder() {
+	if err := os.MkdirAll(filepath.Join(e.dir, "Samples"), 0o755); err != nil {
+		errorBox(e.dlg, "Cannot make the beat tick folder: "+err.Error(), "Beat tick editor")
+		return
 	}
-	return ed
+	e.w.OpenFolder(e.dir)
 }
 
-// openBeatTickEditor makes and edits the beat tick sounds the mod's Beat Tick Sound setting names.
-func openBeatTickEditor(w *MainWindow) {
-	gameDir := w.cfg.ResolvedGameDir()
-	e := &tickEditor{gameDir: gameDir, dir: cuesynth.TickDirFor(gameDir), current: cuesynth.TickBuiltin}
-	dlg := must(walk.NewDialog(w))
-	e.dlg = dlg
-	dlg.SetTitle("Beat tick sounds")
-	dlg.SetLayout(vbox(8, 6))
-	wrapLabel(dlg, beatTickHelp)
-
-	r := row(dlg)
-	label(r, "Beat tick sound:")
-	e.pick = must(walk.NewDropDownBox(r))
-	name(e.pick, "Beat tick sound")
-	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.pick, 1)
-	e.pick.CurrentIndexChanged().Attach(func() {
-		if !e.loading {
-			e.showIndex(e.pick.CurrentIndex())
+func (w *MainWindow) openBeatEditor() {
+	e := &tickEditor{w: w, gameDir: w.cfg.ResolvedGameDir()}
+	e.dir = cuesynth.TickDirFor(e.gameDir)
+	e.names = cuesynth.TickNames(e.dir)
+	if len(e.names) == 0 {
+		// The first profile: the stock woodblock cannot be edited, so start from a copy of it.
+		name, from, ok := e.askProfile("Make your first beat tick profile", false, false)
+		if !ok || from == nil {
+			return
 		}
-	})
+		from.Name = name
+		if err := cuesynth.SaveTickSet(e.dir, from); err != nil {
+			errorBox(w, "Cannot save the profile: "+err.Error(), "Beat tick editor")
+			return
+		}
+		e.names = cuesynth.TickNames(e.dir)
+	}
+	e.name = e.names[0]
+	e.set, _ = cuesynth.LoadTickSet(e.dir, e.name)
+	e.set.Name = e.name
+	e.saved = e.set.Text()
+	e.run()
+}
+
+func (e *tickEditor) numberRow(parent walk.Container, text string, lo, hi float64, decimals int) *walk.NumberEdit {
+	r := row(parent)
+	label(r, text)
+	n := must(walk.NewNumberEdit(r))
+	n.SetDecimals(decimals)
+	n.SetRange(lo, hi)
+	n.SetSpinButtonsVisible(true)
+	name(n, text)
+	nameChild(n, "Edit", text)
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(n, 1)
+	return n
+}
+
+func (e *tickEditor) run() {
+	dlg := must(walk.NewDialog(e.w))
+	e.dlg = dlg
+	dlg.SetTitle("Beat tick editor")
+	dlg.SetLayout(vbox(8, 8))
+	wrapLabel(dlg, "Each profile is a Beat Tick Sound of your own. Save, then in the game pick it in Beat Tick Sound, after the stock woodblock; "+
+		"a new profile shows when the game next starts. The chart preview plays the same sound. Four ticks, A to D, and a pattern for each "+
+		"time signature says which plays on each count of a bar. The first tick of a bar is usually A.")
+
+	cols := row(dlg)
+	left := must(walk.NewComposite(cols))
+	left.SetLayout(vbox(0, 6))
+	right := must(walk.NewComposite(cols))
+	right.SetLayout(vbox(0, 6))
+	cols.Layout().(*walk.BoxLayout).SetStretchFactor(left, 1)
+	cols.Layout().(*walk.BoxLayout).SetStretchFactor(right, 1)
+
+	// Left: the profile, then its four ticks.
+	r := row(left)
+	e.profile = dropDown(r, "Profile:", e.names)
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.profile, 1)
+	e.profile.CurrentIndexChanged().Attach(e.onProfileChosen)
+	button(r, "&New profile...", e.onNewProfile)
+	button(r, "Rena&me...", e.onRenameProfile)
+	button(r, "&Delete profile", e.onDeleteProfile)
 
 	for i := 0; i < cuesynth.TickSlots; i++ {
+		i := i
 		letter := string(rune('A' + i))
-		r = row(dlg)
-		e.source[i] = dropDown(r, "Sound "+letter+" source:", tickSourceNames)
-		e.hz[i] = tickField(r, "pitch Hz:", "Sound "+letter+" pitch in hertz", 70)
-		e.db[i] = tickField(r, "volume dB:", "Sound "+letter+" volume in decibels", 60)
-		e.ms[i] = tickField(r, "length ms:", "Sound "+letter+" length in milliseconds", 60)
-		e.file[i] = tickField(r, "sample file:", "Sound "+letter+" sample file", 0)
-		r.Layout().(*walk.BoxLayout).SetStretchFactor(e.file[i], 1)
-		slot := i
-		button(r, "Choose sample for "+letter+"...", func() { e.chooseSample(slot) })
+		t := &e.tick[i]
+		r = row(left)
+		t.source = dropDown(r, "Tick "+letter+" sound:", tickSourceNames)
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.source, 1)
+		t.source.CurrentIndexChanged().Attach(func() { e.showTick(i) })
+
+		r = row(left)
+		t.hzLabel = label(r, "Tick "+letter+" frequency in hertz:")
+		t.hz = must(walk.NewNumberEdit(r))
+		t.hz.SetDecimals(2)
+		t.hz.SetRange(40, 12000)
+		t.hz.SetSpinButtonsVisible(true)
+		name(t.hz, "Tick "+letter+" frequency in hertz")
+		nameChild(t.hz, "Edit", "Tick "+letter+" frequency in hertz")
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.hz, 1)
+		t.noteBtn = button(r, "Note...", func() {
+			e.pickNote(e.dlg, "Tick "+letter+" note", 40, 12000, t.hz.Value(), func(hz float64) { t.hz.SetValue(hz) })
+		})
+		t.noteBtn.Accessibility().SetName("Pick a note for tick " + letter + " frequency")
+		t.fileLabel = label(r, "Tick "+letter+" sample file:")
+		t.file = must(walk.NewLineEdit(r))
+		t.file.SetReadOnly(true)
+		name(t.file, "Tick "+letter+" sample file")
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.file, 1)
+		t.browse = button(r, "Browse...", func() { e.browseSample(i) })
+		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
+
+		r = row(left)
+		t.msLabel = label(r, "Tick "+letter+" length in milliseconds:")
+		t.ms = must(walk.NewNumberEdit(r))
+		t.ms.SetDecimals(0)
+		t.ms.SetRange(2, 250)
+		t.ms.SetSpinButtonsVisible(true)
+		name(t.ms, "Tick "+letter+" length in milliseconds")
+		nameChild(t.ms, "Edit", "Tick "+letter+" length in milliseconds")
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.ms, 1)
+
+		r = row(left)
+		label(r, "Tick "+letter+" volume in dB:")
+		t.db = must(walk.NewNumberEdit(r))
+		t.db.SetDecimals(1)
+		t.db.SetRange(-60, 3)
+		t.db.SetSpinButtonsVisible(true)
+		name(t.db, "Tick "+letter+" volume in dB")
+		nameChild(t.db, "Edit", "Tick "+letter+" volume in dB")
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.db, 1)
 	}
 
-	r = row(dlg)
-	e.def = tickField(r, "Default pattern:", "Default pattern", 0)
-	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.def, 1)
+	// Right: the patterns.
+	label(right, "Patterns (a tick for each count of the bar):")
+	e.list = NewReportList(right, []Column{{"Time signature", 120}, {"Pattern", 280}}, "Patterns")
+	e.list.SetMinMaxSize(walk.Size{Height: 150}, walk.Size{})
+	e.list.OnSelected(e.onListSelected)
 
-	label(dlg, "Patterns, one line for each time signature, like 7/8=ABCBCBC:")
-	e.patterns = must(walk.NewTextEditWithStyle(dlg, win.WS_VSCROLL))
-	name(e.patterns, "Patterns, one line for each time signature")
-	e.patterns.SetMinMaxSize(walk.Size{Width: 300, Height: 90}, walk.Size{})
-	dlg.Layout().(*walk.BoxLayout).SetStretchFactor(e.patterns, 1)
+	r = row(right)
+	label(r, "Time signature, or Default for the rest:")
+	e.sig = must(walk.NewComboBox(r))
+	e.sig.SetModel(tickSigChoices)
+	e.sig.SetCurrentIndex(0)
+	name(e.sig, "Time signature, or Default for the rest")
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.sig, 1)
+	e.sig.CurrentIndexChanged().Attach(e.onSigChosen)
 
-	r = row(dlg)
-	e.barSig = tickField(r, "Play a bar of:", "Time signature to play a bar of", 70)
-	e.barSig.SetText("4/4")
-	button(r, "Play &bar", e.playBar)
-	button(r, "Play the &four sounds", e.playSounds)
+	r = row(right)
+	label(r, "Pattern letters, A to D, or - for no tick:")
+	e.letters = must(walk.NewLineEdit(r))
+	e.letters.SetMaxLength(cuesynth.MaxTickPattern)
+	name(e.letters, "Pattern letters, A to D, or - for no tick")
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.letters, 1)
+
+	r = row(right)
+	button(r, "&Set this pattern", e.onSetPattern)
+	button(r, "&Remove this pattern", e.onRemovePattern)
 	hspacer(r)
 
-	b := row(dlg)
-	hspacer(b)
-	button(b, "&Save", e.save)
-	button(b, "Save &as...", e.saveAs)
-	button(b, "&Delete", e.remove)
-	closeButton := button(b, "&Close", func() { dlg.Accept() })
-	dlg.SetCancelButton(closeButton)
+	wrapLabel(right, "A bar with no pattern of its own uses Default, and with no default either it is an A and then B on every other "+
+		"count. A pattern shorter than the bar starts again from its first letter; a longer one is cut off. Each bar starts the pattern again.")
 
-	dlg.SetMinMaxSize(walk.Size{Width: 900, Height: 640}, walk.Size{})
-	e.refresh(cuesynth.TickBuiltin)
-	dlg.Starting().Attach(func() { e.pick.SetFocus() })
+	buttons := row(dlg)
+	button(buttons, "&Play test", e.onPlay)
+	button(buttons, "Play the &four sounds", e.onPlaySounds)
+	button(buttons, "&Save", e.onSave)
+	button(buttons, "Open the f&older", e.openFolder)
+	hspacer(buttons)
+	closeBtn := button(buttons, "&Close", func() { dlg.Cancel() })
+	dlg.SetCancelButton(closeBtn)
+	// Closing in any way, Escape and the close button too, asks first when there is something unsaved.
+	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		if e.dirty() && !confirm(dlg, "Close without saving your changes?", "Beat tick editor", walk.MsgBoxIconQuestion) {
+			*canceled = true
+		}
+	})
+	enterActivates(dlg, nil)
+
+	e.fill(e.set)
+	e.selectProfile(e.name)
+	dlg.SetMinMaxSize(walk.Size{Width: 960, Height: 640}, walk.Size{})
+	dlg.Starting().Attach(func() { e.profile.SetFocus() })
 	dlg.Run()
 	bass.StopStream()
 }
 
-func say(text string) { speech.Speak(text, true) }
-
-func tickNumber(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
-
-// refresh lists the sets on disk and shows one.
-func (e *tickEditor) refresh(show string) {
-	e.files = cuesynth.TickNames(e.dir)
-	shown := []string{"Woodblock (stock)"}
-	pick := 0
-	for i, n := range e.files {
-		shown = append(shown, n)
-		if strings.EqualFold(n, show) {
-			pick = i + 1
-		}
-	}
-	e.loading = true
-	e.pick.SetModel(shown)
-	e.pick.SetCurrentIndex(pick)
-	e.loading = false
-	e.showIndex(pick)
-}
-
-func (e *tickEditor) showIndex(i int) {
-	if i > 0 && i-1 < len(e.files) {
-		e.showSet(e.files[i-1])
-		return
-	}
-	e.showSet(cuesynth.TickBuiltin)
-}
-
-// showSet puts a set's values in the boxes.
-func (e *tickEditor) showSet(setName string) {
-	set, _ := cuesynth.LoadTickSet(e.dir, setName)
-	e.current = set.Name
-	if set.Name == "" || strings.EqualFold(setName, cuesynth.TickBuiltin) {
-		e.current = cuesynth.TickBuiltin
-	}
-	e.loading = true
-	defer func() { e.loading = false }()
-	for i, s := range set.Sounds {
+// fill shows a profile in the controls.
+func (e *tickEditor) fill(p *cuesynth.TickSet) {
+	e.set = p.Clone()
+	for i := range e.tick {
+		t := &e.tick[i]
+		s := p.Sounds[i]
 		idx := 0
 		for k, src := range cuesynth.TickSources {
 			if src == s.Source {
 				idx = k
 			}
 		}
-		e.source[i].SetCurrentIndex(idx)
-		e.hz[i].SetText(tickNumber(s.Hz))
-		e.db[i].SetText(tickNumber(s.Db))
-		e.ms[i].SetText(tickNumber(s.Ms))
-		e.file[i].SetText(s.File)
+		t.source.SetCurrentIndex(idx)
+		t.hz.SetValue(s.Hz)
+		t.ms.SetValue(s.Ms)
+		t.db.SetValue(s.Db)
+		t.file.SetText(s.File)
+		e.showTick(i)
 	}
-	e.def.SetText(set.Default)
-	e.patterns.SetText(set.PatternText("\r\n"))
+	e.refreshList()
+	e.loadPattern("Default")
 }
 
-// number reads a box that holds a number in a range; it says what is wrong and returns false otherwise.
-func number(box *walk.LineEdit, what string, lo, hi float64) (float64, bool) {
-	f, err := strconv.ParseFloat(strings.TrimSpace(box.Text()), 64)
-	if err != nil || f < lo || f > hi {
-		say(fmt.Sprintf("Type %s from %s to %s.", what, tickNumber(lo), tickNumber(hi)))
-		box.SetFocus()
-		return 0, false
-	}
-	return f, true
+// showTick shows the boxes a tick's kind of sound has: a frequency for a woodblock or a wave (and a length for a wave), or a file
+// for a sample.
+func (e *tickEditor) showTick(i int) {
+	t := &e.tick[i]
+	idx := t.source.CurrentIndex()
+	sample := idx == tickSampleSource
+	wave := idx > 0 && !sample
+	t.hzLabel.SetVisible(!sample)
+	t.hz.SetVisible(!sample)
+	t.noteBtn.SetVisible(!sample)
+	t.fileLabel.SetVisible(sample)
+	t.file.SetVisible(sample)
+	t.browse.SetVisible(sample)
+	t.msLabel.SetVisible(wave)
+	t.ms.SetVisible(wave)
 }
 
-// read makes a set from the boxes. It says what is wrong and returns false when something is.
-func (e *tickEditor) read() (*cuesynth.TickSet, bool) {
-	set := cuesynth.WoodblockSet()
-	set.Name = e.current
-	for i := range set.Sounds {
-		letter := string(rune('A' + i))
-		idx := e.source[i].CurrentIndex()
+// collect is the profile as the controls show it.
+func (e *tickEditor) collect() *cuesynth.TickSet {
+	p := e.set.Clone()
+	p.Name = e.name
+	for i := range e.tick {
+		t := &e.tick[i]
+		idx := t.source.CurrentIndex()
 		if idx < 0 || idx >= len(cuesynth.TickSources) {
 			idx = 0
 		}
-		s := &set.Sounds[i]
+		s := &p.Sounds[i]
 		s.Source = cuesynth.TickSources[idx]
-		var ok bool
-		if s.Hz, ok = number(e.hz[i], "a pitch for sound "+letter, 40, 12000); !ok {
-			return nil, false
-		}
-		if s.Db, ok = number(e.db[i], "a volume for sound "+letter+" in decibels", -60, 3); !ok {
-			return nil, false
-		}
-		if s.Ms, ok = number(e.ms[i], "a length for sound "+letter+" in milliseconds", 2, 250); !ok {
-			return nil, false
-		}
-		s.File = strings.TrimSpace(e.file[i].Text())
-		if s.Source == "sample" && s.File == "" {
-			say("Sound " + letter + " is a sample. Choose its file.")
-			e.file[i].SetFocus()
-			return nil, false
+		s.Hz, s.Ms, s.Db = t.hz.Value(), t.ms.Value(), t.db.Value()
+		s.File = ""
+		if idx == tickSampleSource {
+			s.File = strings.TrimSpace(t.file.Text())
 		}
 	}
-	def := strings.ToUpper(strings.TrimSpace(e.def.Text()))
-	if def != "" && !cuesynth.IsTickPattern(def) {
-		say("The default pattern is one to 32 of A, B, C, D and dashes, or empty.")
-		e.def.SetFocus()
-		return nil, false
-	}
-	set.Default = def
-	if err := set.SetPatternText(e.patterns.Text()); err != nil {
-		say(err.Error())
-		e.patterns.SetFocus()
-		return nil, false
-	}
-	return set, true
+	return p
 }
 
-// chooseSample copies a WAV into the Samples folder and names it for a sound.
-func (e *tickEditor) chooseSample(slot int) {
-	fd := &walk.FileDialog{Title: "Choose a WAV sample for sound " + string(rune('A'+slot)), Filter: "WAV files (*.wav)|*.wav"}
-	if ok, _ := fd.ShowOpen(e.dlg); !ok {
+func (e *tickEditor) dirty() bool { return e.collect().Text() != e.saved }
+
+// browseSample copies a WAV into the Samples folder and names it for a tick.
+func (e *tickEditor) browseSample(i int) {
+	letter := string(rune('A' + i))
+	dlg := &walk.FileDialog{Title: "WAV file for tick " + letter, Filter: "WAV files (*.wav)|*.wav"}
+	ok, err := dlg.ShowOpen(e.dlg)
+	if err != nil || !ok {
 		return
 	}
-	base := filepath.Base(fd.FilePath)
+	base := filepath.Base(dlg.FilePath)
 	target := cuesynth.TickSamplePath(e.dir, base)
 	if target == "" {
-		errorBox(e.dlg, "That file's name can't be used. Rename it with letters and digits and try again.", "Beat tick sounds")
+		errorBox(e.dlg, "That file's name can't be used. Rename it with letters and digits and try again.", "Beat tick sample")
 		return
 	}
-	if err := copyTickSample(fd.FilePath, target); err != nil {
-		errorBox(e.dlg, "The sample could not be copied.\n\n"+err.Error(), "Beat tick sounds")
+	if err := copyTickSample(dlg.FilePath, target); err != nil {
+		errorBox(e.dlg, "Cannot copy the file: "+err.Error(), "Beat tick sample")
 		return
 	}
-	e.file[slot].SetText(base)
-	e.source[slot].SetCurrentIndex(len(cuesynth.TickSources) - 1)
-	say(base + " copied to the samples folder.")
-	e.file[slot].SetFocus()
+	e.tick[i].file.SetText(base)
+	e.w.announce("Tick "+letter+" uses "+base+".", true)
 }
 
 func copyTickSample(from, to string) error {
@@ -280,135 +350,430 @@ func copyTickSample(from, to string) error {
 	return out.Close()
 }
 
+// pickNote is a list of the notes of standard tuning (A4 is 440 Hz) that fit lo to hi hertz, for filling a frequency. The list is
+// a real list, so typing a note's name ("c4", "f sharp") jumps to it, and Enter chooses it.
+func (e *tickEditor) pickNote(owner walk.Form, title string, lo, hi, current float64, apply func(hz float64)) {
+	type note struct {
+		name string
+		hz   float64
+	}
+	names := []string{"C", "C sharp / D flat", "D", "D sharp / E flat", "E", "F", "F sharp / G flat", "G", "G sharp / A flat", "A", "A sharp / B flat", "B"}
+	var notes []note
+	for m := 12; m <= 135; m++ {
+		hz := math.Round(440*math.Pow(2, float64(m-69)/12)*100) / 100
+		if hz < lo || hz > hi {
+			continue
+		}
+		n := names[m%12]
+		octave := fmt.Sprint(m/12 - 1)
+		if strings.Contains(n, " / ") {
+			n = strings.Replace(n, " / ", " "+octave+" / ", 1) + " " + octave
+		} else {
+			n += octave
+		}
+		notes = append(notes, note{n, hz})
+	}
+	if len(notes) == 0 {
+		return
+	}
+	dlg := must(walk.NewDialog(owner))
+	dlg.SetTitle(title)
+	dlg.SetLayout(vbox(8, 8))
+	wrapLabel(dlg, "Notes in standard tuning, A4 = 440 Hz. Type a note's name to jump to it, for example C4, then press Enter to use its frequency.")
+	list := NewReportList(dlg, []Column{{"Note", 240}, {"Frequency", 110}}, "Notes")
+	list.SetMinMaxSize(walk.Size{Height: 260}, walk.Size{})
+	best, bestDist := 0, math.MaxFloat64
+	for i, n := range notes {
+		list.Add(n.name, fmt.Sprintf("%.2f Hz", n.hz))
+		if current > 0 {
+			if d := math.Abs(math.Log(n.hz / current)); d < bestDist {
+				best, bestDist = i, d
+			}
+		}
+	}
+	accept := func() {
+		if i := list.Selected(); i >= 0 && i < len(notes) {
+			apply(notes[i].hz)
+			dlg.Accept()
+		}
+	}
+	list.OnActivated(accept)
+	b := row(dlg)
+	ok := button(b, "OK", accept)
+	hspacer(b)
+	cancel := button(b, "Cancel", func() { dlg.Cancel() })
+	dlg.SetDefaultButton(ok)
+	dlg.SetCancelButton(cancel)
+	dlg.Starting().Attach(func() {
+		list.FocusRow(best)
+		list.SetFocus()
+	})
+	dlg.Run()
+}
+
+// ---- patterns ----
+
+func (e *tickEditor) refreshList() {
+	e.list.DeleteAll()
+	e.list.Add("Default", e.set.Default)
+	for _, k := range e.set.Signatures() {
+		e.list.Add(k, e.set.Patterns[k])
+	}
+}
+
+// loadPattern shows the pattern a signature has (the default's when it has none of its own).
+func (e *tickEditor) loadPattern(sig string) {
+	pat := e.set.Default
+	if own, ok := e.set.Patterns[sig]; ok {
+		pat = own
+	}
+	e.letters.SetText(pat)
+}
+
+func (e *tickEditor) onListSelected() {
+	i := e.list.Selected()
+	if i < 0 {
+		return
+	}
+	sig := "Default"
+	if keys := e.set.Signatures(); i > 0 && i-1 < len(keys) {
+		sig = keys[i-1]
+	}
+	e.sig.SetText(sig)
+	e.loadPattern(sig)
+}
+
+func (e *tickEditor) onSigChosen() {
+	if i := e.sig.CurrentIndex(); i >= 0 && i < len(tickSigChoices) {
+		e.loadPattern(tickSigChoices[i])
+	}
+}
+
+// readSig is the time signature the box holds: "Default", or "6/8" with its numbers.
+func (e *tickEditor) readSig() (sig string, num, den int, err error) {
+	text := strings.TrimSpace(e.sig.Text())
+	if strings.EqualFold(text, "default") || text == "" {
+		return "Default", 4, 4, nil
+	}
+	m := tickSigPattern.FindStringSubmatch(text)
+	if m == nil {
+		return "", 0, 0, fmt.Errorf("Type a time signature such as 6/8, or Default.")
+	}
+	fmt.Sscan(m[1], &num)
+	fmt.Sscan(m[2], &den)
+	if num < 1 || den < 1 || den > 64 || den&(den-1) != 0 {
+		return "", 0, 0, fmt.Errorf("A time signature has a top number of 1 to 99 and a bottom number of 1, 2, 4, 8, 16, 32 or 64.")
+	}
+	return cuesynth.TickKey(num, den), num, den, nil
+}
+
+// readPattern is the pattern the letters hold, which may be empty.
+func (e *tickEditor) readPattern() (string, error) {
+	var sb strings.Builder
+	for _, c := range strings.ToUpper(strings.TrimSpace(e.letters.Text())) {
+		switch {
+		case c >= 'A' && c <= 'D', c == '-':
+			sb.WriteRune(c)
+		case c == ' ':
+		default:
+			return "", fmt.Errorf("A pattern has only the letters A to D, and - for no tick.")
+		}
+	}
+	return sb.String(), nil
+}
+
+func (e *tickEditor) onSetPattern() {
+	sig, _, _, err := e.readSig()
+	if err != nil {
+		errorBox(e.dlg, err.Error(), "Beat tick pattern")
+		e.sig.SetFocus()
+		return
+	}
+	pat, err := e.readPattern()
+	if err != nil {
+		errorBox(e.dlg, err.Error(), "Beat tick pattern")
+		e.letters.SetFocus()
+		return
+	}
+	if sig == "Default" {
+		e.set.Default = pat
+		e.refreshList()
+		if pat == "" {
+			e.w.announce("The default pattern is an A, then B on every other count.", true)
+		} else {
+			e.w.announce("The default pattern is "+pat+".", true)
+		}
+		return
+	}
+	if pat == "" {
+		errorBox(e.dlg, "Type the pattern, a letter for each count, such as ABBB.", "Beat tick pattern")
+		e.letters.SetFocus()
+		return
+	}
+	e.set.Patterns[sig] = pat
+	e.refreshList()
+	e.w.announce(fmt.Sprintf("Pattern for %s: %s.", sig, pat), true)
+}
+
+func (e *tickEditor) onRemovePattern() {
+	sig, _, _, err := e.readSig()
+	if err != nil {
+		errorBox(e.dlg, err.Error(), "Beat tick pattern")
+		e.sig.SetFocus()
+		return
+	}
+	if sig == "Default" {
+		e.set.Default = ""
+		e.refreshList()
+		e.loadPattern("Default")
+		e.w.announce("The default pattern is an A, then B on every other count again.", true)
+		return
+	}
+	if _, ok := e.set.Patterns[sig]; !ok {
+		e.w.announce(sig+" has no pattern of its own.", true)
+		return
+	}
+	delete(e.set.Patterns, sig)
+	e.refreshList()
+	e.loadPattern(sig)
+	e.w.announce(sig+" uses the default pattern again.", true)
+}
+
+// ---- play, save, close ----
+
 func (e *tickEditor) play(plays []*cuesynth.Play, end float64) {
 	mix := &sound.Mix{Track: cuesynth.NewCueTrack(plays, end)}
 	bass.StopCurrent()
 	if _, err := bass.PlayStream(e.gameDir, mix.Source(0, end), 0, 1, 1); err != nil {
-		say(err.Error())
+		errorBox(e.dlg, "Cannot play the test: "+err.Error()+"\n\nThe test needs YARG installed, for its audio library.", "Beat tick test")
 	}
 }
 
-func (e *tickEditor) playSounds() {
-	if set, ok := e.read(); ok {
-		plays, end := set.SoundsPlays(e.dir)
-		e.play(plays, end)
-	}
-}
-
-// playBar plays two bars of the typed time signature at 120 beats a minute.
-func (e *tickEditor) playBar() {
-	set, ok := e.read()
-	if !ok {
-		return
-	}
-	var num, den int
-	if n, err := fmt.Sscanf(strings.TrimSpace(e.barSig.Text()), "%d/%d", &num, &den); err != nil || n != 2 {
-		say("Type a time signature like 7/8.")
-		e.barSig.SetFocus()
-		return
-	}
-	plays, end := set.BarPlays(e.dir, num, den, 120, 2)
-	if plays == nil {
-		say("That time signature can't be played.")
-		e.barSig.SetFocus()
-		return
-	}
+func (e *tickEditor) onPlaySounds() {
+	plays, end := e.collect().SoundsPlays(e.dir)
 	e.play(plays, end)
 }
 
-func (e *tickEditor) save() {
-	if e.current == cuesynth.TickBuiltin {
-		e.saveAs()
+func (e *tickEditor) onPlay() {
+	sig, num, den, err := e.readSig()
+	if err != nil {
+		errorBox(e.dlg, err.Error(), "Beat tick test")
+		e.sig.SetFocus()
 		return
 	}
-	set, ok := e.read()
-	if !ok {
+	test := e.collect()
+	// What is typed counts even if it was not set yet.
+	if pat, err := e.readPattern(); err == nil {
+		if sig == "Default" {
+			test.Default = pat
+		} else if pat != "" {
+			test.Patterns[sig] = pat
+		}
+	}
+	if sig == "Default" {
+		// A bar with no pattern of its own: the first of these that has none.
+		num, den = 4, 4
+		for _, c := range [][2]int{{4, 4}, {3, 4}, {5, 4}, {7, 4}, {6, 4}} {
+			if _, own := test.Patterns[cuesynth.TickKey(c[0], c[1])]; !own {
+				num, den = c[0], c[1]
+				break
+			}
+		}
+	}
+	bars := 2
+	for 2.0*float64(num)/float64(den)*float64(bars) < 4 {
+		bars++
+	}
+	plays, end := test.BarPlays(e.dir, num, den, 120, bars)
+	if plays == nil {
+		errorBox(e.dlg, "That time signature can't be played.", "Beat tick test")
+		e.sig.SetFocus()
 		return
 	}
-	if err := cuesynth.SaveTickSet(e.dir, set); err != nil {
-		errorBox(e.dlg, "It could not be saved.\n\n"+err.Error(), "Beat tick sounds")
-		return
-	}
-	say("Saved. The game uses it from the next song.")
+	e.play(plays, end)
+	e.w.announce(fmt.Sprintf("Playing %d bars of %d/%d.", bars, num, den), true)
 }
 
-func (e *tickEditor) saveAs() {
-	set, ok := e.read()
-	if !ok {
-		return
-	}
-	suggestion := e.current
-	if suggestion == cuesynth.TickBuiltin {
-		suggestion = "My beat ticks"
-	}
-	newName, ok := promptText(e.dlg, "Save beat tick sound as", "Name:", suggestion)
-	if !ok {
-		return
-	}
-	newName = strings.TrimSpace(newName)
-	if !cuesynth.TickValidName(newName) {
-		warningBox(e.dlg, "That name can't be used. Use letters, digits, spaces, dashes and underscores, up to 60, and not \"woodblock\".", "Beat tick sounds")
-		return
-	}
-	for _, n := range e.files {
-		if strings.EqualFold(n, newName) && !strings.EqualFold(n, e.current) &&
-			!confirm(e.dlg, n+" already exists. Replace it?", "Beat tick sounds", walk.MsgBoxIconQuestion) {
+func (e *tickEditor) onSave() {
+	p := e.collect()
+	for i, s := range p.Sounds {
+		if s.Source == "sample" && s.File == "" {
+			errorBox(e.dlg, "Tick "+string(rune('A'+i))+" is a sample file. Browse for its WAV file first.", "Beat tick editor")
+			e.tick[i].browse.SetFocus()
 			return
 		}
 	}
-	set.Name = newName
-	if err := cuesynth.SaveTickSet(e.dir, set); err != nil {
-		errorBox(e.dlg, "It could not be saved.\n\n"+err.Error(), "Beat tick sounds")
+	if err := cuesynth.SaveTickSet(e.dir, p); err != nil {
+		errorBox(e.dlg, "Cannot save the beat tick profile: "+err.Error(), "Beat tick editor")
 		return
 	}
-	e.refresh(newName)
-	say("Saved as " + newName + ". The game uses it from the next song.")
-	e.pick.SetFocus()
+	e.set = p
+	e.saved = p.Text()
+	e.w.announce("Saved "+e.name+". In the game, pick it in Beat Tick Sound; a new profile shows when the game next starts.", true)
 }
 
-func (e *tickEditor) remove() {
-	if e.current == cuesynth.TickBuiltin {
-		say("The stock woodblock can't be deleted.")
-		return
+// ---- profiles ----
+
+// selectProfile shows name as the chosen profile of the Profile list, without acting on the change.
+func (e *tickEditor) selectProfile(name string) {
+	e.loading = true
+	defer func() { e.loading = false }()
+	e.names = cuesynth.TickNames(e.dir)
+	_ = e.profile.SetModel(e.names)
+	for i, n := range e.names {
+		if n == name {
+			e.profile.SetCurrentIndex(i)
+		}
 	}
-	if !confirm(e.dlg, "Delete "+e.current+"? A preset that names it plays the woodblock instead.", "Beat tick sounds", walk.MsgBoxIconQuestion) {
-		return
-	}
-	if err := os.Remove(filepath.Join(e.dir, e.current+".txt")); err != nil {
-		errorBox(e.dlg, "It could not be deleted.\n\n"+err.Error(), "Beat tick sounds")
-		return
-	}
-	e.refresh(cuesynth.TickBuiltin)
-	say("Deleted.")
-	e.pick.SetFocus()
 }
 
-// promptText asks for one line of text.
-func promptText(owner walk.Form, title, labelText, initial string) (string, bool) {
+// openProfile shows a profile's file in the controls.
+func (e *tickEditor) openProfile(name string) {
+	p, _ := cuesynth.LoadTickSet(e.dir, name)
+	e.name = name
+	p.Name = name
+	e.fill(p)
+	e.saved = e.collect().Text()
+	e.selectProfile(name)
+}
+
+func (e *tickEditor) onProfileChosen() {
+	if e.loading {
+		return
+	}
+	i := e.profile.CurrentIndex()
+	if i < 0 || i >= len(e.names) || e.names[i] == e.name {
+		return
+	}
+	if e.dirty() && !confirm(e.dlg, "Switch to another profile without saving your changes to "+e.name+"?", "Beat tick editor", walk.MsgBoxIconQuestion) {
+		e.selectProfile(e.name)
+		return
+	}
+	e.openProfile(e.names[i])
+	e.w.announce("Editing "+e.name+".", true)
+}
+
+// askProfile asks for a name, and for what the profile starts from: the current settings (when there are any to copy) or the stock
+// woodblock. With rename set it asks for the name only, and from is nil.
+func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name string, from *cuesynth.TickSet, ok bool) {
+	owner := walk.Form(e.dlg)
+	if e.dlg == nil {
+		owner = e.w
+	}
 	dlg := must(walk.NewDialog(owner))
 	dlg.SetTitle(title)
-	dlg.SetLayout(vbox(8, 6))
+	dlg.SetLayout(vbox(8, 8))
 	r := row(dlg)
-	label(r, labelText)
-	ed := must(walk.NewLineEdit(r))
-	name(ed, labelText)
-	ed.SetText(initial)
-	r.Layout().(*walk.BoxLayout).SetStretchFactor(ed, 1)
-	got := ""
-	buttons := row(dlg)
-	hspacer(buttons)
-	ok := button(buttons, "OK", func() {
-		got = ed.Text()
+	label(r, "Name:")
+	edit := must(walk.NewLineEdit(r))
+	edit.SetMaxLength(60)
+	name0 := "Name"
+	if rename {
+		name0 = "New name"
+		edit.SetText(e.name)
+	}
+	edit.Accessibility().SetName(name0)
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(edit, 1)
+	var combo *walk.ComboBox
+	if !rename {
+		var starts []string
+		if allowCurrent {
+			starts = append(starts, "The current settings")
+		}
+		starts = append(starts, "The stock woodblock")
+		r = row(dlg)
+		combo = dropDown(r, "Start from:", starts)
+		r.Layout().(*walk.BoxLayout).SetStretchFactor(combo, 1)
+	}
+	accept := func() {
+		n := strings.TrimSpace(edit.Text())
+		if !cuesynth.TickValidName(n) {
+			errorBox(dlg, "A profile name can have letters, digits, spaces, dashes, underscores, dots and brackets, up to 60, and is not \"woodblock\".", title)
+			return
+		}
+		for _, have := range cuesynth.TickNames(e.dir) {
+			if strings.EqualFold(have, n) && !(rename && have == e.name) {
+				errorBox(dlg, "There is already a profile called "+have+".", title)
+				return
+			}
+		}
+		name = n
+		if combo != nil {
+			if allowCurrent && combo.CurrentIndex() == 0 {
+				from = e.collect()
+			} else {
+				from = cuesynth.WoodblockSet()
+			}
+		}
+		ok = true
 		dlg.Accept()
-	})
-	cancel := button(buttons, "Cancel", func() { dlg.Cancel() })
-	dlg.SetDefaultButton(ok)
+	}
+	b := row(dlg)
+	okBtn := button(b, "OK", accept)
+	hspacer(b)
+	cancel := button(b, "Cancel", func() { dlg.Cancel() })
+	dlg.SetDefaultButton(okBtn)
 	dlg.SetCancelButton(cancel)
-	enterActivates(dlg, dlg.DefaultButton)
-	dlg.SetMinMaxSize(walk.Size{Width: 420, Height: 120}, walk.Size{})
-	dlg.Starting().Attach(func() {
-		ed.SetFocus()
-		ed.SetTextSelection(0, len(initial))
-	})
-	return got, dlg.Run() == walk.DlgCmdOK
+	dlg.Starting().Attach(func() { edit.SetFocus() })
+	dlg.Run()
+	if from != nil {
+		from = from.Clone()
+	}
+	return
+}
+
+func (e *tickEditor) onNewProfile() {
+	name, from, ok := e.askProfile("New beat tick profile", true, false)
+	if !ok || from == nil {
+		return
+	}
+	// A new profile from the stock woodblock drops what is unsaved in this one, so ask first; from the current settings it carries it along.
+	if e.dirty() && from.Text() != e.collect().Text() &&
+		!confirm(e.dlg, "Start the new profile without saving your changes to "+e.name+"?", "Beat tick editor", walk.MsgBoxIconQuestion) {
+		return
+	}
+	from.Name = name
+	if err := cuesynth.SaveTickSet(e.dir, from); err != nil {
+		errorBox(e.dlg, "Cannot save the profile: "+err.Error(), "Beat tick editor")
+		return
+	}
+	e.openProfile(name)
+	e.w.announce("Made the profile "+name+".", true)
+}
+
+func (e *tickEditor) onRenameProfile() {
+	name, _, ok := e.askProfile("Rename the profile "+e.name, false, true)
+	if !ok || name == e.name {
+		return
+	}
+	old := e.name
+	if err := os.Rename(filepath.Join(e.dir, old+".txt"), filepath.Join(e.dir, name+".txt")); err != nil {
+		errorBox(e.dlg, "Cannot rename the profile: "+err.Error(), "Beat tick editor")
+		return
+	}
+	e.name = name
+	e.set.Name = name
+	e.selectProfile(name)
+	e.w.announce(old+" is now called "+name+". A game setting or preset that used the old name needs to be picked again.", true)
+}
+
+func (e *tickEditor) onDeleteProfile() {
+	if !confirm(e.dlg, "Delete the profile "+e.name+"? Its file is removed; the samples are kept. A preset that names it plays the woodblock instead.", "Delete profile", walk.MsgBoxIconWarning) {
+		return
+	}
+	if err := os.Remove(filepath.Join(e.dir, e.name+".txt")); err != nil && !os.IsNotExist(err) {
+		errorBox(e.dlg, "Cannot delete the profile: "+err.Error(), "Delete profile")
+		return
+	}
+	gone := e.name
+	rest := cuesynth.TickNames(e.dir)
+	if len(rest) == 0 {
+		// A profile list that is empty has nothing to edit: close, with nothing left unsaved to ask about.
+		e.saved = e.collect().Text()
+		e.w.announce("Deleted the profile "+gone+". There are no profiles left.", true)
+		e.dlg.Cancel()
+		return
+	}
+	e.openProfile(rest[0])
+	e.w.announce("Deleted the profile "+gone+". Editing "+e.name+".", true)
 }

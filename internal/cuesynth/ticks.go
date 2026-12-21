@@ -500,8 +500,18 @@ func (t *TickSet) BarPlays(dir string, num, den int, bpm float64, bars int) (pla
 	return plays, 0.1 + float64(bars)*barLen + 0.4
 }
 
-// PatternText is the time signature patterns, one line each (7/8=ABCBCBC), in order of signature, each line ended with eol.
-func (t *TickSet) PatternText(eol string) string {
+// Clone is a copy of the set that can be changed without changing this one.
+func (t *TickSet) Clone() *TickSet {
+	c := *t
+	c.Patterns = make(map[string]string, len(t.Patterns))
+	for k, v := range t.Patterns {
+		c.Patterns[k] = v
+	}
+	return &c
+}
+
+// Signatures is the time signatures that have a pattern of their own, in order ("4/4", "7/8", "12/8").
+func (t *TickSet) Signatures() []string {
 	keys := make([]string, 0, len(t.Patterns))
 	for k := range t.Patterns {
 		keys = append(keys, k)
@@ -514,8 +524,13 @@ func (t *TickSet) PatternText(eol string) string {
 		}
 		return da < db
 	})
+	return keys
+}
+
+// PatternText is the time signature patterns, one line each (7/8=ABCBCBC), in order of signature, each line ended with eol.
+func (t *TickSet) PatternText(eol string) string {
 	var b strings.Builder
-	for _, k := range keys {
+	for _, k := range t.Signatures() {
 		b.WriteString(k + "=" + t.Patterns[k] + eol)
 	}
 	return b.String()
