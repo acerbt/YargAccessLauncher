@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MichaelJohann1/YargAccessLauncher/internal/chartfile"
@@ -252,5 +253,47 @@ func TestBeatTickSoundSettingRead(t *testing.T) {
 	s := ReadSettings(dir)
 	if s.BeatTickSound != "Odd time" || s.TickDir != filepath.Join(dir, "UserData", "YargAccessBeatTicks") {
 		t.Fatal(s.BeatTickSound, s.TickDir)
+	}
+}
+
+func TestTickBarPlays(t *testing.T) {
+	set := setWith("7/8=ABCBCBC\n")
+	plays, end := set.BarPlays("", 7, 8, 120, 2)
+	if len(plays) != 14 {
+		t.Fatal(len(plays))
+	}
+	// 7/8 at 120 BPM: a tick on every eighth, 0.25 s apart, and a bar is 1.75 s.
+	if math.Abs(plays[1].Start-plays[0].Start-0.25) > 1e-9 || math.Abs(plays[7].Start-plays[0].Start-1.75) > 1e-9 {
+		t.Fatal(plays[0].Start, plays[1].Start, plays[7].Start)
+	}
+	if plays[0].Sound == plays[1].Sound || plays[1].Sound != plays[3].Sound || plays[2].Sound != plays[4].Sound || plays[0].Sound != plays[7].Sound {
+		t.Fatal("A B C B C B C, twice")
+	}
+	if end < plays[13].Start || set.Text() == "" {
+		t.Fatal(end)
+	}
+	if p, _ := set.BarPlays("", 0, 4, 120, 1); p != nil {
+		t.Fatal("no such signature")
+	}
+	if p, e := set.SoundsPlays(""); len(p) != 4 || e <= p[3].Start {
+		t.Fatal("four sounds in turn")
+	}
+}
+
+func TestTickPatternText(t *testing.T) {
+	set := WoodblockSet()
+	if err := set.SetPatternText("7/8 = abcbcbc\r\n\r\n4/4=A-B-\n12/8=A--B--A--B--\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := set.PatternText("\n"); got != "4/4=A-B-\n7/8=ABCBCBC\n12/8=A--B--A--B--\n" {
+		t.Fatalf("%q", got)
+	}
+	for _, bad := range []string{"4/4", "four=AB", "4/4=AXB", "0/4=AB", "4/4=" + strings.Repeat("A", 33)} {
+		if err := set.SetPatternText(bad); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	if len(set.Patterns) != 3 {
+		t.Fatal("a refused text changes nothing")
 	}
 }

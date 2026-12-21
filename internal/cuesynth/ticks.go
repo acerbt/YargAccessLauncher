@@ -222,21 +222,7 @@ func (t *TickSet) Text() string {
 	if t.Default != "" {
 		b.WriteString("default=" + t.Default + "\n")
 	}
-	keys := make([]string, 0, len(t.Patterns))
-	for k := range t.Patterns {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		na, da, _ := parseTickSignature(keys[i])
-		nb, db, _ := parseTickSignature(keys[j])
-		if na != nb {
-			return na < nb
-		}
-		return da < db
-	})
-	for _, k := range keys {
-		b.WriteString(k + "=" + t.Patterns[k] + "\n")
-	}
+	b.WriteString(t.PatternText("\n"))
 	return b.String()
 }
 
@@ -474,4 +460,87 @@ func readTickWav(path string, peak float64) []float64 {
 		d[outLen-1-i] *= float64(i) / float64(fade)
 	}
 	return d
+}
+
+// TickDirFor is the folder of the beat tick sets in a game folder.
+func TickDirFor(gameDir string) string {
+	return filepath.Join(gameDir, "UserData", "YargAccessBeatTicks")
+}
+
+// SoundsPlays is the four sounds of a set one after another, a third of a second apart, and when it ends: what the mod plays when
+// a Beat Tick Sound is chosen.
+func (t *TickSet) SoundsPlays(dir string) (plays []*Play, end float64) {
+	for i := 0; i < TickSlots; i++ {
+		plays = append(plays, newPlay(0.1+0.33*float64(i), snd(t.Render(i, dir)), 0, 0.8))
+	}
+	return plays, 0.1 + 0.33*TickSlots + 0.4
+}
+
+// BarPlays is some bars of a time signature played with a set at a tempo, the ticks as the mod puts them with Beat Tick Interval:
+// Time signature based, and when it ends. nil when the signature cannot be played.
+func (t *TickSet) BarPlays(dir string, num, den int, bpm float64, bars int) (plays []*Play, end float64) {
+	if num < 1 || den < 1 || bpm <= 0 || bars < 1 {
+		return nil, 0
+	}
+	quarter := 60 / bpm
+	barLen := quarter * 4 * float64(num) / float64(den)
+	step := math.Min(quarter, quarter*4/float64(den))
+	count := int(math.Round(barLen / step))
+	var sounds [TickSlots]*Sound
+	for i := range sounds {
+		sounds[i] = snd(t.Render(i, dir))
+	}
+	for b := 0; b < bars; b++ {
+		for c := 0; c < count; c++ {
+			if slot := t.SlotAt(num, den, c); slot >= 0 {
+				plays = append(plays, newPlay(0.1+float64(b)*barLen+float64(c)*step, sounds[slot], 0, 0.8))
+			}
+		}
+	}
+	return plays, 0.1 + float64(bars)*barLen + 0.4
+}
+
+// PatternText is the time signature patterns, one line each (7/8=ABCBCBC), in order of signature, each line ended with eol.
+func (t *TickSet) PatternText(eol string) string {
+	keys := make([]string, 0, len(t.Patterns))
+	for k := range t.Patterns {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		na, da, _ := parseTickSignature(keys[i])
+		nb, db, _ := parseTickSignature(keys[j])
+		if na != nb {
+			return na < nb
+		}
+		return da < db
+	})
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k + "=" + t.Patterns[k] + eol)
+	}
+	return b.String()
+}
+
+// SetPatternText replaces the time signature patterns with the lines of text (7/8=abcbcbc; blank lines are left out). The error
+// names the first line that is not a time signature, an equals sign and a pattern, and nothing is changed then.
+func (t *TickSet) SetPatternText(text string) error {
+	patterns := map[string]string{}
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		num, den, ok := parseTickSignature(strings.TrimSpace(k))
+		v = strings.ToUpper(strings.TrimSpace(v))
+		if !found || !ok {
+			return fmt.Errorf("%q is not a time signature and a pattern, like 7/8=ABCBCBC", line)
+		}
+		if !IsTickPattern(v) {
+			return fmt.Errorf("The pattern for %d/%d must be one to %d of A, B, C, D and dashes", num, den, MaxTickPattern)
+		}
+		patterns[TickKey(num, den)] = v
+	}
+	t.Patterns = patterns
+	return nil
 }
