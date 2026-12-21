@@ -26,6 +26,10 @@ type Settings struct {
 	Tempo *chartfile.TempoMap
 	// BeatTicks is Beat Ticks (on by default) and BeatBySignature Beat Tick Interval: Time signature based.
 	BeatTicks, BeatBySignature bool
+	// BeatTickSound is the name of the beat tick sound (a file in TickDir, or the stock woodblock), and TickDir the folder
+	// UserData/YargAccessBeatTicks it is looked for in; ticks is the sounds made from them.
+	BeatTickSound, TickDir string
+	ticks                  *tickSounds
 	// FollowSongKey is Note Sound Key: Follow the song's key, not the same key for every song (A minor).
 	FollowSongKey bool
 	// ToneHolds is Held Note Sound: Tone, not Noise.
@@ -47,7 +51,7 @@ type Settings struct {
 
 // DefaultSettings is the mod's defaults.
 func DefaultSettings() *Settings {
-	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", SmartBarMode: "broad", BeatTicks: true, CallLength: 2,
+	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", SmartBarMode: "broad", BeatTicks: true, BeatTickSound: TickBuiltin, CallLength: 2,
 		Master: 1.0, Volumes: map[string]float64{}}
 }
 
@@ -114,6 +118,8 @@ func ReadSettings(gameDir string) *Settings {
 	s.DrumLookAheadNote, s.DrumLookAheadMs = lookAheadChoice(get("DrumLookAheadNote", ""), s.DrumLookAheadMs)
 	s.BeatTicks = strings.ToLower(get("BeatTicks", "true")) != "false"
 	s.BeatBySignature = get("BeatTickInterval", "chart") == "signature"
+	s.BeatTickSound = get("BeatTickSound", TickBuiltin)
+	s.TickDir = filepath.Join(gameDir, "UserData", "YargAccessBeatTicks")
 	s.FollowSongKey = get("CueKey", "fixed") == "song"
 	s.ToneHolds = get("HoldSound", "noise") == "tone"
 	switch m := strings.ToLower(get("SmartBarMode", "broad")); m {

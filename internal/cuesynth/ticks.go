@@ -1,0 +1,477 @@
+package cuesynth
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// A tick set is the mod's beat tick sound (Metronome.cs): four sounds, A to D, and for each time signature a pattern of letters
+// that says which of them plays on each count of a bar. ABBB is a bar of four with the high tick first, ABCBCBC a bar of seven,
+// and a dash is a count with no tick. A pattern shorter than the bar starts again from its first letter; a longer one is cut off at
+// the end of the bar. A time signature with no pattern of its own uses the default pattern, and with no default either it is an A
+// and then B on every other count, which is how Beat Ticks always sounded.
+//
+// A set is a small text file, UserData\YargAccessBeatTicks\<name>.txt, written and read by the mod and by this launcher:
+//
+//	A=woodblock hz=1050 db=0
+//	B=sine hz=700 db=-6 ms=20
+//	C=sample db=-3 file=click.wav
+//	default=AB
+//	7/8=ABCBCBC
+//
+// Sample files are looked for in the Samples folder beside it.
+
+// TickSlots is the number of sounds in a set.
+const TickSlots = 4
+
+// TickBuiltin is the name of the stock woodblock set, which is not a file.
+const TickBuiltin = "woodblock"
+
+// TickSources are the kinds of sound a slot can have.
+var TickSources = []string{"woodblock", "sine", "square", "triangle", "trisquare", "sample"}
+
+// MaxTickPattern is the longest pattern.
+const MaxTickPattern = 32
+
+// TickSound is one slot's sound.
+type TickSound struct {
+	Source string
+	Hz     float64
+	Db     float64
+	Ms     float64
+	File   string
+}
+
+// TickSet is a beat tick sound.
+type TickSet struct {
+	Name     string
+	Sounds   [TickSlots]TickSound
+	Default  string
+	Patterns map[string]string // "7/8" -> "ABCBCBC"
+}
+
+// WoodblockSet is the stock set: A is the bar's block and B the beat's, as Beat Ticks always sounded, and C and D are two more
+// blocks, lower and higher, for patterns that use them.
+func WoodblockSet() *TickSet {
+	t := &TickSet{Name: TickBuiltin, Patterns: map[string]string{}}
+	t.Sounds[0] = TickSound{"woodblock", 1050, 0, 20, ""}
+	t.Sounds[1] = TickSound{"woodblock", 700, -3.3, 20, ""}
+	t.Sounds[2] = TickSound{"woodblock", 850, -2, 20, ""}
+	t.Sounds[3] = TickSound{"woodblock", 500, -4, 20, ""}
+	return t
+}
+
+// IsTickPattern is whether text is a pattern: one to 32 of A to D and dashes.
+func IsTickPattern(p string) bool {
+	if p == "" || len(p) > MaxTickPattern {
+		return false
+	}
+	for _, c := range p {
+		if (c < 'A' || c > 'D') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// TickKey is the key of a time signature in Patterns.
+func TickKey(num, den int) string { return fmt.Sprintf("%d/%d", num, den) }
+
+// PatternFor is the pattern for a time signature: its own, else the default, else "" (A then B on every other count).
+func (t *TickSet) PatternFor(num, den int) string {
+	if p, ok := t.Patterns[TickKey(num, den)]; ok {
+		return p
+	}
+	return t.Default
+}
+
+// SlotAt is which sound plays on a count of a bar (the first count is 0): 0 to 3 for A to D, or -1 for none.
+func (t *TickSet) SlotAt(num, den, count int) int {
+	p := t.PatternFor(num, den)
+	if p == "" {
+		if count == 0 {
+			return 0
+		}
+		return 1
+	}
+	c := p[max(0, count)%len(p)]
+	if c == '-' {
+		return -1
+	}
+	return int(c - 'A')
+}
+
+func parseTickSignature(key string) (num, den int, ok bool) {
+	n, d, found := strings.Cut(key, "/")
+	if !found {
+		return 0, 0, false
+	}
+	num, err1 := strconv.Atoi(n)
+	den, err2 := strconv.Atoi(d)
+	if err1 != nil || err2 != nil || n == "" || d == "" || n[0] == '+' || d[0] == '+' {
+		return 0, 0, false
+	}
+	return num, den, num >= 1 && num <= 99 && den >= 1 && den <= 64
+}
+
+// ParseTickSet reads a set from its file's text. Lines it does not understand are left out, and what is missing is the stock
+// woodblock's.
+func ParseTickSet(name, text string) *TickSet {
+	t := WoodblockSet()
+	t.Name = name
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		k, v, found := strings.Cut(line, "=")
+		if !found || strings.TrimSpace(k) == "" {
+			continue
+		}
+		key, val := strings.ToUpper(strings.TrimSpace(k)), strings.TrimSpace(v)
+		switch {
+		case len(key) == 1 && key[0] >= 'A' && key[0] <= 'D':
+			parseTickSound(&t.Sounds[key[0]-'A'], val)
+		case key == "DEFAULT":
+			val = strings.ToUpper(val)
+			if IsTickPattern(val) {
+				t.Default = val
+			} else {
+				t.Default = ""
+			}
+		default:
+			num, den, ok := parseTickSignature(key)
+			val = strings.ToUpper(val)
+			if ok && IsTickPattern(val) {
+				t.Patterns[TickKey(num, den)] = val
+			}
+		}
+	}
+	return t
+}
+
+// parseTickSound reads a sound's line: the source, then hz=, db=, ms= and file= in any order. The file name is last and runs to
+// the end of the line.
+func parseTickSound(s *TickSound, val string) {
+	file := ""
+	if i := strings.Index(strings.ToLower(val), "file="); i >= 0 {
+		file = strings.TrimSpace(val[i+5:])
+		val = val[:i]
+	}
+	parts := strings.Fields(val)
+	if len(parts) == 0 {
+		return
+	}
+	source := strings.ToLower(parts[0])
+	known := false
+	for _, k := range TickSources {
+		if k == source {
+			known = true
+		}
+	}
+	if !known {
+		return
+	}
+	s.Source, s.File = source, file
+	for _, p := range parts[1:] {
+		k, v, found := strings.Cut(p, "=")
+		if !found || k == "" {
+			continue
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			continue
+		}
+		switch strings.ToLower(k) {
+		case "hz":
+			s.Hz = math.Max(40, math.Min(12000, f))
+		case "db":
+			s.Db = math.Max(-60, math.Min(3, f))
+		case "ms":
+			s.Ms = math.Max(2, math.Min(250, f))
+		}
+	}
+}
+
+func tickNum(f float64) string { return strconv.FormatFloat(math.Round(f*100)/100, 'f', -1, 64) }
+
+// Text is the set as the text of its file.
+func (t *TickSet) Text() string {
+	var b strings.Builder
+	b.WriteString("# A beat tick sound: four sounds, A to D, and which plays on each count of a bar.\n")
+	for i, s := range t.Sounds {
+		fmt.Fprintf(&b, "%c=%s", 'A'+i, s.Source)
+		if s.Source != "sample" {
+			b.WriteString(" hz=" + tickNum(s.Hz))
+		}
+		b.WriteString(" db=" + tickNum(s.Db))
+		if s.Source != "sample" && s.Source != "woodblock" {
+			b.WriteString(" ms=" + tickNum(s.Ms))
+		}
+		if s.Source == "sample" {
+			b.WriteString(" file=" + s.File)
+		}
+		b.WriteString("\n")
+	}
+	if t.Default != "" {
+		b.WriteString("default=" + t.Default + "\n")
+	}
+	keys := make([]string, 0, len(t.Patterns))
+	for k := range t.Patterns {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		na, da, _ := parseTickSignature(keys[i])
+		nb, db, _ := parseTickSignature(keys[j])
+		if na != nb {
+			return na < nb
+		}
+		return da < db
+	})
+	for _, k := range keys {
+		b.WriteString(k + "=" + t.Patterns[k] + "\n")
+	}
+	return b.String()
+}
+
+// ---- the files ----
+
+// TickValidName is a name that is safe as a file name and as a setting value.
+func TickValidName(name string) bool {
+	if name == "" || len(name) > 60 || name != strings.TrimSpace(name) || strings.Contains(name, "..") || strings.EqualFold(name, TickBuiltin) {
+		return false
+	}
+	for _, c := range name {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == ' ', c == '-', c == '_', c == '.', c == '(', c == ')':
+		case c > 127:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// TickSamplePath is a sample's path by its file name, or "" for a name that is not a plain file name.
+func TickSamplePath(dir, file string) string {
+	if file == "" || file != filepath.Base(file) || strings.ContainsAny(file, `\/:*?"<>|`) {
+		return ""
+	}
+	return filepath.Join(dir, "Samples", file)
+}
+
+// TickNames is the names of the sets in a folder, in order; the stock woodblock is not a file and is not in the list.
+func TickNames(dir string) []string {
+	var names []string
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		n, ok := strings.CutSuffix(e.Name(), ".txt")
+		if e.IsDir() || !ok || !TickValidName(n) {
+			continue
+		}
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	return names
+}
+
+// LoadTickSet is a set by name: the stock woodblock, or the file's. ok is false when there is no such file (the set is the
+// woodblock then, as in the mod).
+func LoadTickSet(dir, name string) (set *TickSet, ok bool) {
+	if name == "" || strings.EqualFold(name, TickBuiltin) {
+		return WoodblockSet(), true
+	}
+	if !TickValidName(name) {
+		return WoodblockSet(), false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, name+".txt"))
+	if err != nil {
+		return WoodblockSet(), false
+	}
+	return ParseTickSet(name, string(raw)), true
+}
+
+// SaveTickSet writes a set as <name>.txt in a folder, making the folder.
+func SaveTickSet(dir string, t *TickSet) error {
+	if !TickValidName(t.Name) {
+		return fmt.Errorf("%q is not a name that can be used", t.Name)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, t.Name+".txt"), []byte(t.Text()), 0o644)
+}
+
+// ---- the sounds ----
+
+// Render is one slot's sound. A sample that cannot be read is the stock woodblock's sound in that place, so a set is never silent.
+func (t *TickSet) Render(slot int, dir string) []float64 {
+	s := t.Sounds[slot]
+	peak := math.Min(0.98, 0.8*math.Pow(10, s.Db/20))
+	var d []float64
+	switch s.Source {
+	case "sample":
+		if p := TickSamplePath(dir, s.File); p != "" {
+			d = readTickWav(p, peak)
+		}
+	case "woodblock":
+		d = woodblock(s.Hz, peak, int64(63+slot))
+	default:
+		d = tickWave(s.Source, s.Hz, s.Ms/1000, peak)
+	}
+	if d != nil {
+		return d
+	}
+	w := WoodblockSet().Sounds[slot]
+	return woodblock(w.Hz, math.Min(0.98, 0.8*math.Pow(10, w.Db/20)), int64(63+slot))
+}
+
+// tickWave is a plain wave at a flat level for its length, with a short fade in and out against clicks, as a DAW's metronome beep
+// is. The levels are roughly matched to the ear: a square wave is much louder than a sine at the same peak.
+func tickWave(shape string, hz, seconds, peak float64) []float64 {
+	n := max(8, int(math.Round(seconds*RATE)))
+	d := make([]float64, n)
+	gain := 1.0
+	switch shape {
+	case "square":
+		gain = 0.7
+	case "trisquare":
+		gain = 0.8
+	}
+	attack := max(1, min(n/4, RATE/1000))
+	release := max(1, min(n/2, RATE/250))
+	for i := range d {
+		sine := math.Sin(2 * math.Pi * hz * float64(i) / RATE)
+		tri := 2 / math.Pi * math.Asin(sine)
+		sq := 1.0
+		if sine < 0 {
+			sq = -1
+		}
+		var v float64
+		switch shape {
+		case "square":
+			v = sq
+		case "triangle":
+			v = tri
+		case "trisquare":
+			v = 0.5*tri + 0.5*sq
+		default:
+			v = sine
+		}
+		env := 1.0
+		if i < attack {
+			env = float64(i) / float64(attack)
+		} else if i >= n-release {
+			env = float64(n-1-i) / float64(release)
+		}
+		d[i] = v * gain * peak * env
+	}
+	return d
+}
+
+const tickMaxSampleSeconds = 2
+
+// readTickWav reads a WAV (8, 16, 24 or 32 bit PCM, or 32 bit float; any channels, mixed to mono; any rate), at most two seconds,
+// at the cue rate and set to the given peak. nil when it cannot be used.
+func readTickWav(path string, peak float64) []float64 {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > 16*1024*1024 {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 44 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return nil
+	}
+	pos := 12
+	tag, ch, rate, bits, dataAt, dataLen := 0, 0, 0, 0, -1, 0
+	for pos+8 <= len(b) {
+		id := string(b[pos : pos+4])
+		l := int(int32(binary.LittleEndian.Uint32(b[pos+4:])))
+		body := pos + 8
+		if l < 0 {
+			break
+		}
+		if id == "fmt " && body+16 <= len(b) {
+			tag = int(binary.LittleEndian.Uint16(b[body:]))
+			ch = int(binary.LittleEndian.Uint16(b[body+2:]))
+			rate = int(binary.LittleEndian.Uint32(b[body+4:]))
+			bits = int(binary.LittleEndian.Uint16(b[body+14:]))
+			if tag == 0xFFFE && l >= 26 && body+26 <= len(b) {
+				tag = int(binary.LittleEndian.Uint16(b[body+24:]))
+			}
+		} else if id == "data" {
+			dataAt = body
+			dataLen = min(l, len(b)-body)
+			break
+		}
+		pos = body + l + (l & 1)
+	}
+	if dataAt < 0 || ch < 1 || rate < 1000 || (tag != 1 && tag != 3) {
+		return nil
+	}
+	bytes := bits / 8
+	if bytes < 1 || bytes > 4 || (tag == 3 && bytes != 4) {
+		return nil
+	}
+	frames := dataLen / (bytes * ch)
+	if frames < 1 {
+		return nil
+	}
+	mono := make([]float64, frames)
+	for f := 0; f < frames; f++ {
+		sum := 0.0
+		for c := 0; c < ch; c++ {
+			at := dataAt + (f*ch+c)*bytes
+			var v float64
+			switch {
+			case tag == 3:
+				v = float64(math.Float32frombits(binary.LittleEndian.Uint32(b[at:])))
+			case bytes == 1:
+				v = (float64(b[at]) - 128) / 128
+			case bytes == 2:
+				v = float64(int16(binary.LittleEndian.Uint16(b[at:]))) / 32768
+			case bytes == 3:
+				v = float64(int32(uint32(b[at])<<8|uint32(b[at+1])<<16|uint32(b[at+2])<<24)>>8) / 8388608
+			default:
+				v = float64(int32(binary.LittleEndian.Uint32(b[at:]))) / 2147483648
+			}
+			sum += v
+		}
+		mono[f] = sum / float64(ch)
+	}
+	outLen := min(frames*RATE/rate, RATE*tickMaxSampleSeconds)
+	if outLen < 8 {
+		return nil
+	}
+	d := make([]float64, outLen)
+	maxv := 0.0
+	for i := range d {
+		src := float64(i) * float64(rate) / RATE
+		i0 := int(src)
+		fr := src - float64(i0)
+		s0, s1 := mono[min(i0, frames-1)], mono[min(i0+1, frames-1)]
+		d[i] = s0 + (s1-s0)*fr
+		maxv = math.Max(maxv, math.Abs(d[i]))
+	}
+	if maxv <= 0 {
+		return nil
+	}
+	k := peak / maxv
+	fade := min(outLen/2, RATE/200)
+	for i := range d {
+		d[i] *= k
+	}
+	for i := 0; i < fade; i++ {
+		d[outLen-1-i] *= float64(i) / float64(fade)
+	}
+	return d
+}
