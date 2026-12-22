@@ -225,3 +225,58 @@ func TestSmartBarModeReadFromConfig(t *testing.T) {
 		t.Fatal("Smart Bar Handling is not Broad when it is not in the file:", got)
 	}
 }
+
+// stretchSettings is 4/4 at 120 beats per minute with n bars of num/den from tick 7680, then 4/4 again.
+func stretchSettings(num, den, n, stretch int) *Settings {
+	l := barLength(num, den, 480)
+	m := &chartfile.TempoMap{Resolution: 480, Tempos: []chartfile.Tempo{{Tick: 0, US: 500000}},
+		Signatures: []chartfile.Signature{{Tick: 0, Num: 4, Den: 4}, {Tick: 7680, Num: num, Den: den}, {Tick: 7680 + n*l, Num: 4, Den: 4}}}
+	m.Finish()
+	s := DefaultSettings()
+	s.Tempo, s.LookAheadNote, s.LookAheadCount = m, "bar", 1
+	s.SmartBarStretch = stretch
+	return s
+}
+
+func TestSmartBarStretchTwoTakesTwoOddBarsInARow(t *testing.T) {
+	l := barLength(7, 4, 480)
+	// Stretch 1: two bars of 7/4 in a row are not one-off bars (as before), so a 4/4 bar after them is squeezed.
+	s1 := stretchSettings(7, 4, 2, 1)
+	if got := s1.Lead(s1.Tempo.Time(7680+2*l+960), false); closeTo(got, 2.0) {
+		t.Fatal("two odd bars were taken for one at stretch 1")
+	}
+	// Stretch 2: every bar of the stretch, and the bar after it, plays one main bar (2 s) ahead.
+	s2 := stretchSettings(7, 4, 2, 2)
+	for _, at := range []int{7680 + 1000, 7680 + l + 1000, 7680 + 2*l + 960} {
+		if got := s2.Lead(s2.Tempo.Time(at), false); !closeTo(got, 2.0) {
+			t.Fatalf("tick %d: lead %v", at, got)
+		}
+	}
+	// Three odd bars in a row are still left to Larger Bar Handling at stretch 2.
+	s3 := stretchSettings(7, 4, 3, 2)
+	if got := s3.Lead(s3.Tempo.Time(7680+3*l+960), false); closeTo(got, 2.0) {
+		t.Fatal("three odd bars were taken for a stretch at stretch 2")
+	}
+}
+
+func TestSmartBarStretchKeepsTheBeatRule(t *testing.T) {
+	// Two bars of 7/8 are not whole beats of a song in 4/4, so stretch 2 does not take them either.
+	l := barLength(7, 8, 480)
+	s := stretchSettings(7, 8, 2, 2)
+	if got := s.Lead(s.Tempo.Time(7680+2*l+960), false); closeTo(got, 2.0) {
+		t.Fatal("two 7/8 bars were taken for a stretch")
+	}
+}
+
+func TestSmartBarStretchReadFromConfig(t *testing.T) {
+	for text, want := range map[string]int{"1": 1, "2": 2, "3": 1, "x": 1} {
+		dir := t.TempDir()
+		writeCfg(t, dir, "[YargAccess]\nSmartBarStretch = \""+text+"\"\n")
+		if got := ReadSettings(dir).SmartBarStretch; got != want {
+			t.Fatalf("%q: got %d, want %d", text, got, want)
+		}
+	}
+	if got := ReadSettings(t.TempDir()).SmartBarStretch; got != 1 {
+		t.Fatalf("default %d", got)
+	}
+}

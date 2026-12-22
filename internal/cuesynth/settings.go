@@ -39,19 +39,21 @@ type Settings struct {
 	// SmartBarMode is Smart Bar Handling: "off", "strict" or "broad". A single odd bar between bars of the same
 	// length keeps the main bar's look-ahead (see oneOff). Only a bar Look-ahead uses it.
 	SmartBarMode string
-	bars         []int
-	barsTempo    *chartfile.TempoMap
-	CueRepeats   bool
-	Mono         bool    // Mono Sound: every cue in the centre
-	ListenRepeat bool    // Play Style: Listen and Repeat (false: Play What You Hear)
-	CallLength   int     // Listen and Repeat: bars in each pattern, 1, 2 or 4
-	Master       float64 // 0..1
-	Volumes      map[string]float64
+	// SmartBarStretch is Smart Bar Stretch: the most bars in one odd stretch, 1 or 2.
+	SmartBarStretch int
+	bars            []int
+	barsTempo       *chartfile.TempoMap
+	CueRepeats      bool
+	Mono            bool    // Mono Sound: every cue in the centre
+	ListenRepeat    bool    // Play Style: Listen and Repeat (false: Play What You Hear)
+	CallLength      int     // Listen and Repeat: bars in each pattern, 1, 2 or 4
+	Master          float64 // 0..1
+	Volumes         map[string]float64
 }
 
 // DefaultSettings is the mod's defaults.
 func DefaultSettings() *Settings {
-	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", SmartBarMode: "broad", BeatTicks: true, BeatTickSound: TickBuiltin, CallLength: 2,
+	return &Settings{LookAheadMs: 300, DrumLookAheadMs: 200, LookAheadCount: 1, DrumLookAheadCount: 1, LargerBars: "compress", SmartBarMode: "broad", SmartBarStretch: 1, BeatTicks: true, BeatTickSound: TickBuiltin, CallLength: 2,
 		Master: 1.0, Volumes: map[string]float64{}}
 }
 
@@ -127,6 +129,10 @@ func ReadSettings(gameDir string) *Settings {
 		s.SmartBarMode = m
 	default:
 		s.SmartBarMode = "broad"
+	}
+	s.SmartBarStretch = 1
+	if get("SmartBarStretch", "1") == "2" {
+		s.SmartBarStretch = 2
 	}
 	if get("LargerBars", "compress") == "clip" {
 		s.LargerBars = "clip"

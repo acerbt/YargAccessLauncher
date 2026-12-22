@@ -1,5 +1,9 @@
 # Changelog
 
+12/22/2026 (next build, branch smart-bar-stretch):
+
+- The song preview and the Chart editor's sounds follow the mod's new Smart Bar Stretch setting (1 bar or 2 bars, 1 bar at first): at 2 bars, two odd bars in a row between bars of the same length keep the main bar's look-ahead as a single odd bar does.
+
 12/20/2026 (0.1.13.2):
 
 - The song preview and the Chart editor's sounds follow the mod's new Smart Bar Handling setting for a Bar Look-ahead (Off, Strict or Broad, Broad at first): a single odd bar in a steady song, such as one bar of 3/4 or 5/4 among bars of 4/4, is not squeezed or clipped. The sounds in it and just after it play one main bar ahead, keeping their spacing. Strict needs the odd bar to have the same denominator as the bars around it; Broad also takes one that can be written with it without a fraction, such as 6/8 in 4/4. 7/8 or 15/16 in 4/4, and a stretch of two bars or more, are handled by Larger Bar Handling as before.

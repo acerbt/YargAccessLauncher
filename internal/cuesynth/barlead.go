@@ -77,46 +77,62 @@ func (s *Settings) denominatorAt(tick int) int {
 	return den
 }
 
-// oneOff is CueLead.OneOffBar. A one-off bar is a single bar of another length between bars of the same
-// length, the main bar, that carry on before and after it (a 3/4 or 5/4 bar in a song in 4/4), and whose length
-// is a whole number of the main bar's beats, so a 7/8 bar in 4/4 is not one. Bar i is one of a one-off bar's
-// bars when it is that bar or one of the `count` bars after it, the bars whose sounds fall in or after it.
-// Those bars' sounds play the main bar's length ahead (count times it), keeping their spacing, instead of
-// being squeezed or clipped to the odd bar. Every bar's sounds are then still in order and none run into
-// another bar's, as the shift is the same for the whole stretch. It returns the main bar's length in ticks.
+// oneOff is CueLead.OneOff. A one-off stretch is one bar, or with Smart Bar Stretch 2 up to two bars, of other
+// lengths between bars of the same length, the main bar, that carry on before and after it (a 3/4 or 5/4 bar
+// in a song in 4/4, or two bars of 7/4), and whose lengths are each a whole number of the main bar's beats, so
+// a 7/8 bar in 4/4 is not one. Bar i is one of a stretch's bars when it is one of the stretch's bars or one of
+// the `count` bars after it, the bars whose sounds fall in or after it. Those bars' sounds play the main bar's
+// length ahead (count times it), keeping their spacing, instead of being squeezed or clipped to the odd bars.
+// Every bar's sounds are then still in order and none run into another bar's, as the shift is the same for
+// the whole stretch. It returns the main bar's length in ticks.
 func (s *Settings) oneOff(bars []int, i, count int) (float64, bool) {
 	if s.SmartBarMode == "off" {
 		return 0, false
 	}
 	res := resolution(s.Tempo)
-	for k := i; k >= i-count && k >= 1; k-- {
-		if k+2 >= len(bars) {
-			continue
+	stretch := 1
+	if s.SmartBarStretch >= 2 {
+		stretch = 2
+	}
+	for n := 1; n <= stretch; n++ {
+		for k := i; k >= i-count-(n-1) && k >= 1; k-- {
+			// The odd bars are k to k+n-1 and the main bar carries on from k+n.
+			if k+n+1 >= len(bars) {
+				continue
+			}
+			m := bars[k] - bars[k-1]
+			if bars[k+n+1]-bars[k+n] != m {
+				continue
+			}
+			// The main bar carries on both sides: two bars before and after, where there are bars.
+			if k >= 2 && bars[k-1]-bars[k-2] != m {
+				continue
+			}
+			if k+n+2 < len(bars) && bars[k+n+2]-bars[k+n+1] != m {
+				continue
+			}
+			den := s.denominatorAt(bars[k-1])
+			if den <= 0 || (4*res)%den != 0 {
+				continue
+			}
+			beat := 4 * res / den
+			if m%beat != 0 {
+				continue
+			}
+			ok := true
+			for j := k; j < k+n && ok; j++ {
+				odd := bars[j+1] - bars[j]
+				// Each odd bar is another length than the main bar and a whole number of its beats. Strict: it
+				// also has the main bar's denominator itself, without converting.
+				if odd == m || odd%beat != 0 || (s.SmartBarMode == "strict" && s.denominatorAt(bars[j]) != den) {
+					ok = false
+				}
+			}
+			if !ok {
+				continue
+			}
+			return float64(m), true
 		}
-		m := bars[k] - bars[k-1]
-		if bars[k+1]-bars[k] == m || bars[k+2]-bars[k+1] != m {
-			continue
-		}
-		// The main bar carries on both sides: two bars before and after, where there are bars.
-		if k >= 2 && bars[k-1]-bars[k-2] != m {
-			continue
-		}
-		if k+3 < len(bars) && bars[k+3]-bars[k+2] != m {
-			continue
-		}
-		den := s.denominatorAt(bars[k-1])
-		if den <= 0 || (4*res)%den != 0 {
-			continue
-		}
-		// Strict: the odd bar has the main bar's denominator itself, without converting.
-		if s.SmartBarMode == "strict" && s.denominatorAt(bars[k]) != den {
-			continue
-		}
-		beat := 4 * res / den
-		if (bars[k+1]-bars[k])%beat != 0 || m%beat != 0 {
-			continue
-		}
-		return float64(m), true
 	}
 	return 0, false
 }
