@@ -118,12 +118,12 @@ func TestSchedulePlacesCuesAhead(t *testing.T) {
 	plays := Schedule(notes, ch.Tempo, s, bank, nil, nil, 0.0, 30.0)
 	found := false
 	for _, p := range plays {
-		if near(p.Start, 0.7) && p.Looped && near(p.Stop, 1.875) {
+		if near(p.Start, 0.7) && p.Looped && near(p.Stop, 1.875-0.3) { // one Look-ahead before the hold ends
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("no hold from 0.7 to 1.875")
+		t.Fatal("no hold from 0.7 to 1.575")
 	}
 	release, chord := false, false
 	for _, p := range plays {

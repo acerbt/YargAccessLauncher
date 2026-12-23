@@ -226,7 +226,11 @@ func ScheduleDrums(notes []*chartfile.DrumNote, mode string, settings *Settings,
 			id = "drumswell"
 		}
 		for i, p := range l.pads {
-			h := newHold(cue, bank.At(l.start).Roll(p.id, i == 1), p.pan, 0.7*vol(id)*master, l.end)
+			stop := l.end
+			if !settings.ListenRepeat { // the roll's sound stops one look-ahead before its end, as a hold's tone does
+				stop = pmax(l.end-(l.start-cue), cue+0.1)
+			}
+			h := newHold(cue, bank.At(l.start).Roll(p.id, i == 1), p.pan, 0.7*vol(id)*master, stop)
 			h.FadeIn = 0.02
 			play(h)
 		}

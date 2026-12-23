@@ -66,6 +66,7 @@ type event struct {
 	kind    noteKind
 	runEnd  float64
 	runSafe float64
+	runLast float64 // the time of the last note of a run of one fret
 	repeat  bool
 	gap     float64
 	call    *Call // Listen and Repeat: the note's call, nil without one
@@ -115,7 +116,7 @@ func events(notes []*chartfile.Note, tempo *chartfile.TempoMap) []*event {
 		}
 		prevTop = top
 		out = append(out, &event{note: n, mask: mask, isOpen: isOpen, kind: kind, runEnd: n.End,
-			runSafe: n.Safe, gap: math.Inf(1)})
+			runSafe: n.Safe, runLast: n.Time, gap: math.Inf(1)})
 	}
 	prevEnd := math.Inf(-1)
 	runStart := -1
@@ -132,6 +133,7 @@ func events(notes []*chartfile.Note, tempo *chartfile.TempoMap) []*event {
 			r := out[runStart]
 			r.runEnd = pmax(r.runEnd, e.note.End)
 			r.runSafe = pmax(r.runSafe, e.note.Safe)
+			r.runLast = pmax(r.runLast, e.note.Time)
 		} else {
 			runStart = i
 		}
@@ -206,6 +208,15 @@ func Schedule(notes []*chartfile.Note, tempo *chartfile.TempoMap, settings *Sett
 					holdStop = pmin(holdStop-(e.note.Time-e.call.Time), e.call.Group.Start-0.05)
 				}
 				held := holdEnd-e.note.Time >= MinHold
+				// Hold Releases Follow Look-ahead (the mod's, always on in Play What You Hear): the tone lets go as far before the
+				// end of the hold as it started before the note. A run of one fret held as one tone keeps sounding until its last note.
+				if !hasCall && !settings.ListenRepeat {
+					if settings.CueRepeats {
+						holdStop -= lead(e.note.Time)
+					} else {
+						holdStop = pmax(holdStop-lead(e.note.Time), e.runLast)
+					}
+				}
 				for f := 0; f < 6; f++ {
 					if f == 0 && !e.isOpen || f > 0 && (e.isOpen || e.mask&(1<<f) == 0) {
 						continue
@@ -355,6 +366,7 @@ func ScheduleProkeys(notes []*chartfile.KeyNote, settings *Settings, bank *Bank,
 	repeat := make([]bool, len(ev))
 	runEnd := make([]float64, len(ev))
 	runSafe := make([]float64, len(ev))
+	runLast := make([]float64, len(ev))
 	prevEnd, runStart := math.Inf(-1), -1
 	for i, n := range ev {
 		gaps[i] = math.Inf(1)
@@ -363,8 +375,9 @@ func ScheduleProkeys(notes []*chartfile.KeyNote, settings *Settings, bank *Bank,
 		}
 		rep := i > 0 && !gliss[i] && n.Time-prevEnd < 0.6 && sameKeys(n.Keys, ev[i-1].Keys) && !gliss[i-1]
 		repeat[i] = rep
-		runEnd[i], runSafe[i] = n.End, n.Safe
+		runEnd[i], runSafe[i], runLast[i] = n.End, n.Safe, n.Time
 		if rep && runStart >= 0 {
+			runLast[runStart] = pmax(runLast[runStart], n.Time)
 			runEnd[runStart] = pmax(runEnd[runStart], n.End)
 			runSafe[runStart] = pmax(runSafe[runStart], n.Safe)
 		} else {
@@ -422,6 +435,13 @@ func ScheduleProkeys(notes []*chartfile.KeyNote, settings *Settings, bank *Bank,
 					}
 					if c != nil {
 						stop = pmin(stop-(n.Time-c.Time), c.Group.Start-0.05)
+					} else if !settings.ListenRepeat {
+						// Hold Releases Follow Look-ahead, as for the five-fret holds above.
+						if runs {
+							stop = pmax(stop-lead(n.Time), runLast[i])
+						} else {
+							stop -= lead(n.Time)
+						}
 					}
 					from := n.Time
 					if c != nil {

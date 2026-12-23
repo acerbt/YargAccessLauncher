@@ -53,7 +53,7 @@ func TestDrumRollLane(t *testing.T) {
 		}
 	}
 	if len(loops) != 1 || loops[0].Sound != bank.Roll("padred", false) || !near(loops[0].Start, 2.0-0.2) ||
-		!near(loops[0].Stop, ch.Tempo.Time(768+48*7)) || !near(loops[0].FadeIn, 0.02) || !near(loops[0].Volume, 0.7) {
+		!near(loops[0].Stop, ch.Tempo.Time(768+48*7)-0.2) || !near(loops[0].FadeIn, 0.02) || !near(loops[0].Volume, 0.7) {
 		t.Fatalf("roll loops %+v", loops)
 	}
 	if red != 0 || kick != 1 || blue != 1 {
