@@ -1,5 +1,10 @@
 # Changelog
 
+12/23/2026 (0.1.13.3):
+
+- Fixed: the song preview and the Chart editor's sounds now stop a hold one Look-ahead before the hold ends, as the mod does in Play What You Hear: held five-fret and keys notes, and drum rolls and swells. A run of one fret held as one tone keeps sounding until its last note. Listen and Repeat is unchanged.
+- The mod changelog the launcher shows is the 0.1.11.3 one: the Beat editor and its answer marks, beat edits in the Look-ahead, beat ticks and Listen and Repeat, filled-in bar lines, and Cut Holds at the End of the Answer.
+
 12/20/2026 (0.1.13.2):
 
 - The song preview and the Chart editor's sounds follow the mod's new Smart Bar Handling setting for a Bar Look-ahead (Off, Strict or Broad, Broad at first): a single odd bar in a steady song, such as one bar of 3/4 or 5/4 among bars of 4/4, is not squeezed or clipped. The sounds in it and just after it play one main bar ahead, keeping their spacing. Strict needs the odd bar to have the same denominator as the bars around it; Broad also takes one that can be written with it without a fraction, such as 6/8 in 4/4. 7/8 or 15/16 in 4/4, and a stretch of two bars or more, are handled by Larger Bar Handling as before.
