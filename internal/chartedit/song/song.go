@@ -180,7 +180,10 @@ type Song struct {
 	Other []RawTrack
 	// HadBeat is whether the source had a BEAT track (one is always written).
 	HadBeat bool
-	Ini     *Ini
+	// BarLines is the ticks of the source BEAT track's Measure lines (note 12). The written BEAT track
+	// comes from the time signatures, so only a read-only view uses these.
+	BarLines []int
+	Ini      *Ini
 }
 
 // New is an empty song at 120 BPM in 4/4.

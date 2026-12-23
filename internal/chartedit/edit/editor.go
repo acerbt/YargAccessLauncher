@@ -228,6 +228,10 @@ func (e *Editor) rebuild() {
 	if err != nil {
 		view = nil
 	}
+	// A read-only song plays with its own bar lines, as the game and the song preview do.
+	if view != nil && e.ReadOnly && len(e.Song.BarLines) > 0 {
+		view.Tempo.Bars = append([]int(nil), e.Song.BarLines...)
+	}
 	e.view = view
 	if e.voice != nil && view != nil {
 		e.voice.SetKeys(view.KeySegments)

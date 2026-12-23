@@ -344,6 +344,13 @@ func ReadMidi(data []byte, ini *Ini) (*Song, error) {
 			s.Events = append([]Event{}, body(t)...)
 		case name == "BEAT":
 			s.HadBeat = true
+			for _, e := range t.Events {
+				if e.Status&0xF0 == 0x90 && len(e.Data) >= 2 && e.Data[0] == 12 && e.Data[1] > 0 {
+					if n := len(s.BarLines); n == 0 || e.Tick > s.BarLines[n-1] {
+						s.BarLines = append(s.BarLines, e.Tick)
+					}
+				}
+			}
 		case (name == "PART DRUMS" || name == "PART DRUM") && s.Drums == nil:
 			s.Drums = readDrums(t)
 		default:

@@ -1,5 +1,16 @@
 # Changelog
 
+12/23/2026 (0.1.14.1):
+
+- Acer's build of the launcher now includes the upstream launcher's 0.1.14 release, below: Rock Band songs in the Chart editor and the .chart fixes. The Chart editor's sounds follow the YargAccess settings saved in the game for these songs too.
+- Fixed: a song opened read only in the Chart editor now plays with its own bar lines, as the game and the song preview do, where before they were worked out from the time signatures. This changes where a Bar Look-ahead and Listen and Repeat fall in a song whose bar lines differ from its time signatures. A project copy is still saved with bar lines from the time signatures.
+
+12/23/2026 (0.1.14):
+
+- New: the Chart editor lists Rock Band songs, both packed CON files and extracted folders with a songs.dta. Opening one splits its audio into stems (drums, bass, guitar, keys, vocals and the rest of the song), and Edit as project saves them with a song.ini made from the song's details. Songs with encrypted audio open without audio, and the editor says so.
+- Fixed: a chart made as a .chart file plays the same in YARG after the Chart editor saves it. Some notes played as hammer-ons in the original turned into strums, short sustains were cut, a cymbal on Expert could become a tom because of an easier difficulty, a drum chart without cymbals became a pro drums chart, and the song name, artist and other details written only in the .chart were lost. Lyrics in a .chart are now kept too, so YARG still shows them. The song.ini setting hopofreq and .chart files saved as UTF-16 are now read too, by the editor and the song preview.
+- Fixed: when a guitar note is under both a forced hammer-on marker and a forced strum marker, the song preview now plays it as YARG does: the marker that ends last wins. A forcing marker with no length now counts for the note at its start.
+
 12/23/2026 (0.1.13.3):
 
 - Fixed: the song preview and the Chart editor's sounds now stop a hold one Look-ahead before the hold ends, as the mod does in Play What You Hear: held five-fret and keys notes, and drum rolls and swells. A run of one fret held as one tone keeps sounding until its last note. Listen and Repeat is unchanged.
