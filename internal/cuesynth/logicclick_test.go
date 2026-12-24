@@ -1,6 +1,9 @@
 package cuesynth
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // The built-in click: it survives its own file text, and its stacked and single sounds are as long as the mod's.
 func TestLogicClickSet(t *testing.T) {
@@ -22,6 +25,11 @@ func TestLogicClickSet(t *testing.T) {
 	}
 	if got != "ABCBCBB" {
 		t.Errorf("7/8 = %s", got)
+	}
+	two := set.Render(0, "")
+	set.Three = true
+	if !ParseTickSet("z", set.Text()).Three || slices.Equal(two, set.Render(0, "")) {
+		t.Error("three notes on the down beat is not kept or does not sound")
 	}
 	if w := WoodblockSet().Text(); ParseTickSet("y", w).Poly {
 		t.Error("the woodblock became layered")

@@ -231,7 +231,7 @@ func (e *tickEditor) run() {
 	nameChild(e.tone, "Edit", "Tone, how long the click rings, 0 to 1")
 	e.toneRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.tone, 1)
 	pr := row(left)
-	e.voices = dropDown(pr, "Voices:", []string{"Mono, one sound on each count", "Poly, A with C and B, C with B"})
+	e.voices = dropDown(pr, "Voices:", []string{"Mono, only the count's own sound", "Poly, the beat note on every count, two notes on the down beat", "Poly, three notes on the down beat"})
 	pr.Layout().(*walk.BoxLayout).SetStretchFactor(e.voices, 1)
 
 	// The volume of the whole metronome, and what B, C and D are relative to A, so that they are always that much quieter.
@@ -333,7 +333,9 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 	}
 	e.ms.SetValue(p.Ms)
 	e.tone.SetValue(p.Tone)
-	if p.Poly {
+	if p.Poly && p.Three {
+		e.voices.SetCurrentIndex(2)
+	} else if p.Poly {
 		e.voices.SetCurrentIndex(1)
 	} else {
 		e.voices.SetCurrentIndex(0)
@@ -446,7 +448,8 @@ func (e *tickEditor) collect() *cuesynth.TickSet {
 	}
 	p.Ms = e.ms.Value()
 	p.Tone = e.tone.Value()
-	p.Poly = e.voices.CurrentIndex() == 1
+	p.Poly = e.voices.CurrentIndex() >= 1
+	p.Three = e.voices.CurrentIndex() == 2
 	p.Volume, p.Relative = e.vol.Value(), e.rel.Value()
 	for i := range e.tick {
 		t := &e.tick[i]
@@ -869,8 +872,8 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 	edit.Accessibility().SetName(name0)
 	r.Layout().(*walk.BoxLayout).SetStretchFactor(edit, 1)
 	var combo *walk.ComboBox
+	var starts []string
 	if !rename {
-		var starts []string
 		if allowCurrent {
 			starts = append(starts, "The current settings")
 		}
@@ -895,7 +898,7 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 		if combo != nil {
 			if allowCurrent && combo.CurrentIndex() == 0 {
 				from = e.collect()
-			} else if combo.Text() == "The Logic style click" {
+			} else if combo.CurrentIndex() == len(starts)-1 {
 				from = cuesynth.LogicClickSet()
 			} else {
 				from = cuesynth.WoodblockSet()

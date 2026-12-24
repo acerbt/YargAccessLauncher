@@ -33,7 +33,8 @@ import (
 // the one length.
 //
 // The resonant wave is one impulse through a very narrow filter, so it rings as a sine and dies away: tone=0 to 1 sets how long it
-// rings, and a higher note dies away sooner. With voices=poly, A sounds with C and B under it and C with B under it.
+// rings, and a higher note dies away sooner. With voices=poly, the beat note B sounds on every count, under A and C (voices=poly3
+// puts C on the bar's first count too); with voices=mono a count plays only its own sound.
 //
 // Sample files are looked for in the Samples folder beside it.
 
@@ -69,7 +70,8 @@ type TickSet struct {
 	// settings: with 0 and -6, B, C and D are always 6 dB below A.
 	Volume, Relative float64
 	Tone             float64 // how long the resonant wave rings, 0 to 1
-	Poly             bool    // the stronger counts sound with the weaker ones' notes under them
+	Poly             bool    // the beat note sounds under the others
+	Three            bool    // with Poly, the bar's first count has C as well: three notes
 	Sounds           [TickSlots]TickSound
 	Logic            bool // the editor shows it as Logic does: a note for each tick
 	Default          string
@@ -235,7 +237,8 @@ func ParseTickSet(name, text string) *TickSet {
 		case key == "MODE":
 			t.Logic = strings.EqualFold(val, "logic")
 		case key == "VOICES":
-			t.Poly = strings.EqualFold(val, "poly")
+			t.Three = strings.EqualFold(val, "poly3")
+			t.Poly = t.Three || strings.EqualFold(val, "poly")
 		case key == "MS":
 			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				t.Ms = math.Max(2, math.Min(250, f))
@@ -315,7 +318,9 @@ func (t *TickSet) Text() string {
 	if t.Wave == "resonant" {
 		b.WriteString("tone=" + tickNum(t.Tone) + "\n")
 	}
-	if t.Poly {
+	if t.Poly && t.Three {
+		b.WriteString("voices=poly3\n")
+	} else if t.Poly {
 		b.WriteString("voices=poly\n")
 	}
 	for i, s := range t.Sounds {
@@ -418,11 +423,11 @@ func SaveTickSet(dir string, t *TickSet) error {
 // Render is one slot's sound. A sample that cannot be read is the stock woodblock's sound in that place, so a set is never silent.
 func (t *TickSet) Render(slot int, dir string) []float64 {
 	d := t.one(slot, dir)
-	if !t.Poly || slot == 1 || slot == 3 {
+	if !t.Poly || slot == 1 || t.Sounds[slot] == t.Sounds[1] {
 		return d
 	}
-	// The bar (A) has the group and beat notes under it, a group (C) the beat note.
-	if slot == 0 {
+	// The beat note (B) is under every other sound, and with three notes the group note (C) is under the bar's (A) too.
+	if slot == 0 && t.Three {
 		d = mixTicks(d, t.one(2, dir))
 	}
 	d = mixTicks(d, t.one(1, dir))
