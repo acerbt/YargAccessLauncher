@@ -38,9 +38,6 @@ import (
 //
 // Sample files are looked for in the Samples folder beside it.
 
-// TickLogic is the name of the built-in click in the style of Logic's. A file of that name is used instead.
-const TickLogic = "logic"
-
 // TickSlots is the number of sounds in a set.
 const TickSlots = 4
 
@@ -87,21 +84,6 @@ func WoodblockSet() *TickSet {
 	t.Sounds[2] = TickSound{false, 850, ""}
 	t.Sounds[3] = TickSound{false, 500, ""}
 	t.Relative = -3.3
-	return t
-}
-
-// LogicClickSet is the built-in click: the resonant wave, G5 for the bar, C5 for every beat and D#5 for the other strong beats,
-// sounding together where they meet. Logic numbers middle C as C3, so these are 1568, 1047 and 1245 Hz.
-func LogicClickSet() *TickSet {
-	t := WoodblockSet()
-	t.Name, t.Wave, t.Poly, t.Logic = TickLogic, "resonant", true, true
-	for i, hz := range []float64{1567.98, 1046.5, 1244.51, 1046.5} {
-		t.Sounds[i] = TickSound{false, hz, ""}
-	}
-	for k, p := range map[string]string{"2/2": "AB", "2/4": "AB", "3/4": "ABB", "4/4": "ABCB", "5/4": "ABBCB", "6/4": "ABBCBB",
-		"3/8": "ABB", "5/8": "ABBCB", "6/8": "ABBCBB", "7/8": "ABCBCBB", "9/8": "ABBCBBCBB", "12/8": "ABBCBBCBBCBB"} {
-		t.Patterns[k] = p
-	}
 	return t
 }
 
@@ -183,6 +165,10 @@ func (t *TickSet) SlotAt(num, den, count int) int {
 	if p == "" {
 		if count == 0 {
 			return 0
+		}
+		// In the Logic style 6/8, 9/8 and 12/8 also mark the first count of each group of three.
+		if t.Logic && den == 8 && (num == 6 || num == 9 || num == 12) && count%num%3 == 0 {
+			return 2
 		}
 		return 1
 	}
@@ -403,9 +389,6 @@ func LoadTickSet(dir, name string) (set *TickSet, ok bool) {
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, name+".txt"))
 	if err != nil {
-		if strings.EqualFold(name, TickLogic) && os.IsNotExist(err) {
-			return LogicClickSet(), true
-		}
 		return WoodblockSet(), false
 	}
 	return ParseTickSet(name, string(raw)), true

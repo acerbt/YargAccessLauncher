@@ -286,7 +286,7 @@ func (e *tickEditor) run() {
 	hspacer(r)
 
 	wrapLabel(right, "A bar with no pattern of its own uses Default, and with no default either it is an A and then B on every other "+
-		"count. A pattern shorter than the bar starts again from its first letter; a longer one is cut off. Each bar starts the pattern again. "+
+		"count; in Logic mode 6/8, 9/8 and 12/8 also put a C at the start of each later group of three. A pattern shorter than the bar starts again from its first letter; a longer one is cut off. Each bar starts the pattern again. "+
 		"Groups become letters: A starts the bar, C starts each later group and B is every other count, so 3+2+2 is ABBCBCB.")
 
 	buttons := row(dlg)
@@ -869,12 +869,12 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 	edit.Accessibility().SetName(name0)
 	r.Layout().(*walk.BoxLayout).SetStretchFactor(edit, 1)
 	var combo *walk.ComboBox
-	var starts []string
 	if !rename {
+		var starts []string
 		if allowCurrent {
 			starts = append(starts, "The current settings")
 		}
-		starts = append(starts, "The stock woodblock", "The Logic style click")
+		starts = append(starts, "The stock woodblock")
 		r = row(dlg)
 		combo = dropDown(r, "Start from:", starts)
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(combo, 1)
@@ -895,8 +895,6 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 		if combo != nil {
 			if allowCurrent && combo.CurrentIndex() == 0 {
 				from = e.collect()
-			} else if combo.CurrentIndex() == len(starts)-1 {
-				from = cuesynth.LogicClickSet()
 			} else {
 				from = cuesynth.WoodblockSet()
 			}
