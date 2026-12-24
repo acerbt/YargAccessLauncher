@@ -32,7 +32,13 @@ import (
 // As in a DAW's metronome settings, each of the four sounds is a frequency or a sample, and every frequency has the one wave and
 // the one length.
 //
+// The resonant wave is one impulse through a very narrow filter, so it rings as a sine and dies away: tone=0 to 1 sets how long it
+// rings, and a higher note dies away sooner. With voices=poly, A sounds with C and B under it and C with B under it.
+//
 // Sample files are looked for in the Samples folder beside it.
+
+// TickLogic is the name of the built-in click in the style of Logic's. A file of that name is used instead.
+const TickLogic = "logic"
 
 // TickSlots is the number of sounds in a set.
 const TickSlots = 4
@@ -41,7 +47,7 @@ const TickSlots = 4
 const TickBuiltin = "woodblock"
 
 // TickWaves are the waves a set's frequencies can have.
-var TickWaves = []string{"woodblock", "sine", "square", "triangle", "trisquare"}
+var TickWaves = []string{"woodblock", "sine", "square", "triangle", "trisquare", "resonant"}
 
 // MaxTickPattern is the longest pattern.
 const MaxTickPattern = 32
@@ -62,6 +68,8 @@ type TickSet struct {
 	// Volume is the whole set's level in dB, and Relative the gain in dB that B, C and D have relative to A, as in a DAW's metronome
 	// settings: with 0 and -6, B, C and D are always 6 dB below A.
 	Volume, Relative float64
+	Tone             float64 // how long the resonant wave rings, 0 to 1
+	Poly             bool    // the stronger counts sound with the weaker ones' notes under them
 	Sounds           [TickSlots]TickSound
 	Default          string
 	Patterns         map[string]string // "7/8" -> "ABCBCBC"
@@ -70,12 +78,27 @@ type TickSet struct {
 // WoodblockSet is the stock set: A is the bar's block and B the beat's, as Beat Ticks always sounded, and C and D are two more
 // blocks, lower and higher, for patterns that use them.
 func WoodblockSet() *TickSet {
-	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Patterns: map[string]string{}}
+	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Tone: 0.5, Patterns: map[string]string{}}
 	t.Sounds[0] = TickSound{false, 1050, ""}
 	t.Sounds[1] = TickSound{false, 700, ""}
 	t.Sounds[2] = TickSound{false, 850, ""}
 	t.Sounds[3] = TickSound{false, 500, ""}
 	t.Relative = -3.3
+	return t
+}
+
+// LogicClickSet is the built-in click: the resonant wave, G5 for the bar, C5 for every beat and D#5 for the other strong beats,
+// sounding together where they meet. Logic numbers middle C as C3, so these are 1568, 1047 and 1245 Hz.
+func LogicClickSet() *TickSet {
+	t := WoodblockSet()
+	t.Name, t.Wave, t.Poly = TickLogic, "resonant", true
+	for i, hz := range []float64{1567.98, 1046.5, 1244.51, 1046.5} {
+		t.Sounds[i] = TickSound{false, hz, ""}
+	}
+	for k, p := range map[string]string{"2/2": "AB", "2/4": "AB", "3/4": "ABB", "4/4": "ABCB", "5/4": "ABBCB", "6/4": "ABBCBB",
+		"3/8": "ABB", "5/8": "ABBCB", "6/8": "ABBCBB", "7/8": "ABCBCBB", "9/8": "ABBCBBCBB", "12/8": "ABBCBBCBBCBB"} {
+		t.Patterns[k] = p
+	}
 	return t
 }
 
@@ -156,6 +179,12 @@ func ParseTickSet(name, text string) *TickSet {
 					t.Wave = w
 				}
 			}
+		case key == "TONE":
+			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				t.Tone = math.Max(0, math.Min(1, f))
+			}
+		case key == "VOICES":
+			t.Poly = strings.EqualFold(val, "poly")
 		case key == "MS":
 			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				t.Ms = math.Max(2, math.Min(250, f))
@@ -229,6 +258,12 @@ func (t *TickSet) Text() string {
 	b.WriteString("ms=" + tickNum(t.Ms) + "\n")
 	b.WriteString("volume=" + tickNum(t.Volume) + "\n")
 	b.WriteString("relative=" + tickNum(t.Relative) + "\n")
+	if t.Wave == "resonant" {
+		b.WriteString("tone=" + tickNum(t.Tone) + "\n")
+	}
+	if t.Poly {
+		b.WriteString("voices=poly\n")
+	}
 	for i, s := range t.Sounds {
 		kind := "frequency"
 		if s.Sample {
@@ -305,6 +340,9 @@ func LoadTickSet(dir, name string) (set *TickSet, ok bool) {
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, name+".txt"))
 	if err != nil {
+		if strings.EqualFold(name, TickLogic) && os.IsNotExist(err) {
+			return LogicClickSet(), true
+		}
 		return WoodblockSet(), false
 	}
 	return ParseTickSet(name, string(raw)), true
@@ -325,6 +363,37 @@ func SaveTickSet(dir string, t *TickSet) error {
 
 // Render is one slot's sound. A sample that cannot be read is the stock woodblock's sound in that place, so a set is never silent.
 func (t *TickSet) Render(slot int, dir string) []float64 {
+	d := t.one(slot, dir)
+	if !t.Poly || slot == 1 || slot == 3 {
+		return d
+	}
+	// The bar (A) has the group and beat notes under it, a group (C) the beat note.
+	if slot == 0 {
+		d = mixTicks(d, t.one(2, dir))
+	}
+	d = mixTicks(d, t.one(1, dir))
+	maxv := 0.0
+	for _, v := range d {
+		maxv = math.Max(maxv, math.Abs(v))
+	}
+	if maxv > 0.98 {
+		for i := range d {
+			d[i] *= 0.98 / maxv
+		}
+	}
+	return d
+}
+
+func mixTicks(a, b []float64) []float64 {
+	d := make([]float64, max(len(a), len(b)))
+	copy(d, a)
+	for i, v := range b {
+		d[i] += v
+	}
+	return d
+}
+
+func (t *TickSet) one(slot int, dir string) []float64 {
 	s := t.Sounds[slot]
 	peak := t.peak(slot)
 	var d []float64
@@ -335,6 +404,8 @@ func (t *TickSet) Render(slot int, dir string) []float64 {
 		}
 	case t.Wave == "woodblock":
 		d = woodblock(s.Hz, peak, int64(63+slot))
+	case t.Wave == "resonant":
+		d = resonantTick(s.Hz, t.Tone, peak)
 	default:
 		d = tickWave(t.Wave, s.Hz, t.Ms/1000, peak)
 	}
@@ -393,6 +464,27 @@ func tickWave(shape string, hz, seconds, peak float64) []float64 {
 			env = float64(n-1-i) / float64(release)
 		}
 		d[i] = v * gain * peak * env
+	}
+	return d
+}
+
+// resonantTick is one impulse through a resonant filter, as Metronome.cs makes it: a sine that dies away, in 2 ms (to 1/e) at
+// tone 0 to 60 ms at tone 1 for C5 and half as long an octave up, rendered until it is 60 dB down, half a second at most.
+func resonantTick(hz, tone, peak float64) []float64 {
+	tau := 0.002 * math.Pow(30, tone) * 1046.5 / hz
+	n := max(8, int(math.Min(RATE/2, math.Ceil(tau*6.9*RATE))))
+	d := make([]float64, n)
+	maxv := 0.0
+	for i := range d {
+		d[i] = math.Sin(2*math.Pi*hz*float64(i)/RATE) * math.Exp(-float64(i)/(tau*RATE))
+		maxv = math.Max(maxv, math.Abs(d[i]))
+	}
+	fade := min(n/4, RATE/500)
+	for i := range d {
+		d[i] *= peak / math.Max(1e-9, maxv)
+	}
+	for i := 0; i < fade; i++ {
+		d[n-1-i] *= float64(i) / float64(fade)
 	}
 	return d
 }

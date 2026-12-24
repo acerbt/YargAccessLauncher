@@ -24,7 +24,7 @@ import (
 // waveform names are in the order of cuesynth.TickWaves.
 var (
 	tickKindNames = []string{"Frequency", "Sample file"}
-	tickWaveNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave"}
+	tickWaveNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave", "Resonant click"}
 )
 
 const tickSampleKind = 1
@@ -63,6 +63,9 @@ type tickEditor struct {
 	wave    *walk.ComboBox
 	msRow   *walk.Composite
 	ms      *walk.NumberEdit
+	toneRow *walk.Composite
+	tone    *walk.NumberEdit
+	voices  *walk.ComboBox
 	vol     *walk.NumberEdit
 	rel     *walk.NumberEdit
 	sig     *walk.ComboBox
@@ -187,6 +190,19 @@ func (e *tickEditor) run() {
 	name(e.ms, "Length of the frequencies in milliseconds")
 	nameChild(e.ms, "Edit", "Length of the frequencies in milliseconds")
 	e.msRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.ms, 1)
+	e.toneRow = row(left)
+	label(e.toneRow, "Tone, how long the click rings, 0 to 1:")
+	e.tone = must(walk.NewNumberEdit(e.toneRow))
+	e.tone.SetDecimals(2)
+	e.tone.SetRange(0, 1)
+	e.tone.SetIncrement(0.05)
+	e.tone.SetSpinButtonsVisible(true)
+	name(e.tone, "Tone, how long the click rings, 0 to 1")
+	nameChild(e.tone, "Edit", "Tone, how long the click rings, 0 to 1")
+	e.toneRow.Layout().(*walk.BoxLayout).SetStretchFactor(e.tone, 1)
+	pr := row(left)
+	e.voices = dropDown(pr, "Voices:", []string{"Mono, one sound on each count", "Poly, A with C and B, C with B"})
+	pr.Layout().(*walk.BoxLayout).SetStretchFactor(e.voices, 1)
 
 	// The volume of the whole metronome, and what B, C and D are relative to A, so that they are always that much quieter.
 	vr := row(left)
@@ -283,6 +299,12 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 		}
 	}
 	e.ms.SetValue(p.Ms)
+	e.tone.SetValue(p.Tone)
+	if p.Poly {
+		e.voices.SetCurrentIndex(1)
+	} else {
+		e.voices.SetCurrentIndex(0)
+	}
 	e.vol.SetValue(p.Volume)
 	e.rel.SetValue(p.Relative)
 	e.showWave()
@@ -306,7 +328,7 @@ func (e *tickEditor) showTick(i int) {
 // showWave shows the waveform when any tick is a frequency, and the length too unless the waveform is the woodblock, which has a
 // length of its own.
 func (e *tickEditor) showWave() {
-	if e.wave == nil || e.msRow == nil {
+	if e.wave == nil || e.msRow == nil || e.toneRow == nil {
 		return
 	}
 	anyFreq := false
@@ -316,7 +338,12 @@ func (e *tickEditor) showWave() {
 		}
 	}
 	e.waveRow.SetVisible(anyFreq)
-	e.msRow.SetVisible(anyFreq && e.wave.CurrentIndex() > 0)
+	resonant := false
+	if k := e.wave.CurrentIndex(); k >= 0 && k < len(cuesynth.TickWaves) {
+		resonant = cuesynth.TickWaves[k] == "resonant"
+	}
+	e.msRow.SetVisible(anyFreq && !resonant && e.wave.CurrentIndex() > 0)
+	e.toneRow.SetVisible(anyFreq && resonant)
 }
 
 // collect is the profile as the controls show it.
@@ -327,6 +354,8 @@ func (e *tickEditor) collect() *cuesynth.TickSet {
 		p.Wave = cuesynth.TickWaves[k]
 	}
 	p.Ms = e.ms.Value()
+	p.Tone = e.tone.Value()
+	p.Poly = e.voices.CurrentIndex() == 1
 	p.Volume, p.Relative = e.vol.Value(), e.rel.Value()
 	for i := range e.tick {
 		t := &e.tick[i]
@@ -720,7 +749,7 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 		if allowCurrent {
 			starts = append(starts, "The current settings")
 		}
-		starts = append(starts, "The stock woodblock")
+		starts = append(starts, "The stock woodblock", "The Logic style click")
 		r = row(dlg)
 		combo = dropDown(r, "Start from:", starts)
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(combo, 1)
@@ -741,6 +770,8 @@ func (e *tickEditor) askProfile(title string, allowCurrent, rename bool) (name s
 		if combo != nil {
 			if allowCurrent && combo.CurrentIndex() == 0 {
 				from = e.collect()
+			} else if combo.Text() == "The Logic style click" {
+				from = cuesynth.LogicClickSet()
 			} else {
 				from = cuesynth.WoodblockSet()
 			}
