@@ -34,7 +34,25 @@ var (
 	tickSigPattern = regexp.MustCompile(`^(\d{1,2})\s*/\s*(\d{1,2})$`)
 )
 
+// The notes of the Logic style's selectors, and what each tick is for there.
+var (
+	tickNotes     = cuesynth.TickNotes()
+	tickNoteRoles = []string{"Down beat note, tick A", "Beat note, tick B", "Semi-strong beat note, tick C", "Extra note, tick D"}
+)
+
+func tickNoteNames() []string {
+	names := make([]string, len(tickNotes))
+	for i, n := range tickNotes {
+		names[i] = n.Name
+	}
+	return names
+}
+
 type tickRow struct {
+	sourceRow *walk.Composite
+	valueRow  *walk.Composite
+	noteRow   *walk.Composite
+	note      *walk.ComboBox
 	source    *walk.ComboBox
 	hzLabel   *walk.Label
 	hz        *walk.NumberEdit
@@ -57,6 +75,7 @@ type tickEditor struct {
 	names   []string
 	loading bool
 	profile *walk.ComboBox
+	mode    *walk.ComboBox
 
 	tick    [cuesynth.TickSlots]tickRow
 	waveRow *walk.Composite
@@ -145,16 +164,23 @@ func (e *tickEditor) run() {
 	button(r, "Rena&me...", e.onRenameProfile)
 	button(r, "&Delete profile", e.onDeleteProfile)
 
+	r = row(left)
+	e.mode = dropDown(r, "Editor mode:", []string{"Standard", "Logic style, a note for each tick"})
+	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.mode, 1)
+	e.mode.CurrentIndexChanged().Attach(e.onModeChosen)
+
 	for i := 0; i < cuesynth.TickSlots; i++ {
 		i := i
 		letter := string(rune('A' + i))
 		t := &e.tick[i]
 		r = row(left)
+		t.sourceRow = r
 		t.source = dropDown(r, "Tick "+letter+" is a:", tickKindNames)
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.source, 1)
 		t.source.CurrentIndexChanged().Attach(func() { e.showTick(i) })
 
 		r = row(left)
+		t.valueRow = r
 		t.hzLabel = label(r, "Tick "+letter+" frequency in hertz:")
 		t.hz = must(walk.NewNumberEdit(r))
 		t.hz.SetDecimals(2)
@@ -174,6 +200,10 @@ func (e *tickEditor) run() {
 		r.Layout().(*walk.BoxLayout).SetStretchFactor(t.file, 1)
 		t.browse = button(r, "Browse...", func() { e.browseSample(i) })
 		t.browse.Accessibility().SetName("Browse for tick " + letter + " sample")
+
+		t.noteRow = row(left)
+		t.note = dropDown(t.noteRow, tickNoteRoles[i]+":", tickNoteNames())
+		t.noteRow.Layout().(*walk.BoxLayout).SetStretchFactor(t.note, 1)
 	}
 
 	// After the last tick, the waveform and length of every tick that is a frequency; they show only when one is.
@@ -240,10 +270,11 @@ func (e *tickEditor) run() {
 	e.sig.CurrentIndexChanged().Attach(e.onSigChosen)
 
 	r = row(right)
-	label(r, "Pattern letters, A to D, or - for no tick:")
+	label(r, "Pattern letters A to D and -, or groups like 3+2+2:")
 	e.letters = must(walk.NewLineEdit(r))
-	e.letters.SetMaxLength(cuesynth.MaxTickPattern)
-	name(e.letters, "Pattern letters, A to D, or - for no tick")
+	e.letters.SetMaxLength(2 * cuesynth.MaxTickPattern)
+	name(e.letters, "Pattern letters A to D and -, or groups like 3+2+2")
+	e.letters.EditingFinished().Attach(e.convertGroups)
 	r.Layout().(*walk.BoxLayout).SetStretchFactor(e.letters, 1)
 
 	r = row(right)
@@ -252,7 +283,8 @@ func (e *tickEditor) run() {
 	hspacer(r)
 
 	wrapLabel(right, "A bar with no pattern of its own uses Default, and with no default either it is an A and then B on every other "+
-		"count. A pattern shorter than the bar starts again from its first letter; a longer one is cut off. Each bar starts the pattern again.")
+		"count. A pattern shorter than the bar starts again from its first letter; a longer one is cut off. Each bar starts the pattern again. "+
+		"Groups become letters: A starts the bar, C starts each later group and B is every other count, so 3+2+2 is ABBCBCB.")
 
 	buttons := row(dlg)
 	button(buttons, "&Play test", e.onPlay)
@@ -291,6 +323,7 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 		}
 		t.hz.SetValue(s.Hz)
 		t.file.SetText(s.File)
+		t.note.SetCurrentIndex(cuesynth.NearestTickNote(tickNotes, s.Hz))
 		e.showTick(i)
 	}
 	for k, w := range cuesynth.TickWaves {
@@ -307,9 +340,61 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 	}
 	e.vol.SetValue(p.Volume)
 	e.rel.SetValue(p.Relative)
-	e.showWave()
+	// Showing a profile's mode is not choosing one: nothing is carried across.
+	was := e.loading
+	e.loading = true
+	if p.Logic {
+		e.mode.SetCurrentIndex(1)
+	} else {
+		e.mode.SetCurrentIndex(0)
+	}
+	e.loading = was
+	e.showMode()
 	e.refreshList()
 	e.loadPattern("Default")
+}
+
+// logicMode is whether the editor shows the Logic style's controls.
+func (e *tickEditor) logicMode() bool { return e.mode != nil && e.mode.CurrentIndex() == 1 }
+
+// showMode shows the controls of the editor's mode.
+func (e *tickEditor) showMode() {
+	logic := e.logicMode()
+	for i := range e.tick {
+		t := &e.tick[i]
+		if t.note == nil {
+			return
+		}
+		t.sourceRow.SetVisible(!logic)
+		t.valueRow.SetVisible(!logic)
+		t.noteRow.SetVisible(logic)
+	}
+	e.showWave()
+}
+
+// onModeChosen carries the frequencies across to the notes, and the notes back.
+func (e *tickEditor) onModeChosen() {
+	if e.loading || e.tick[0].note == nil {
+		return
+	}
+	logic := e.logicMode()
+	for i := range e.tick {
+		t := &e.tick[i]
+		if logic {
+			t.note.SetCurrentIndex(cuesynth.NearestTickNote(tickNotes, t.hz.Value()))
+		} else if k := t.note.CurrentIndex(); k >= 0 {
+			t.hz.SetValue(tickNotes[k].Hz)
+			t.source.SetCurrentIndex(0)
+		}
+	}
+	if !logic {
+		for k, w := range cuesynth.TickWaves {
+			if w == "resonant" {
+				e.wave.SetCurrentIndex(k)
+			}
+		}
+	}
+	e.showMode()
 }
 
 // showTick shows the boxes a tick's kind has: a frequency, or a file for a sample.
@@ -336,6 +421,12 @@ func (e *tickEditor) showWave() {
 		if e.tick[i].source != nil && e.tick[i].source.CurrentIndex() != tickSampleKind {
 			anyFreq = true
 		}
+	}
+	if e.logicMode() {
+		e.waveRow.SetVisible(false)
+		e.msRow.SetVisible(false)
+		e.toneRow.SetVisible(true)
+		return
 	}
 	e.waveRow.SetVisible(anyFreq)
 	resonant := false
@@ -365,6 +456,17 @@ func (e *tickEditor) collect() *cuesynth.TickSet {
 		s.File = ""
 		if s.Sample {
 			s.File = strings.TrimSpace(t.file.Text())
+		}
+	}
+	p.Logic = e.logicMode()
+	if p.Logic {
+		p.Wave = "resonant"
+		for i := range e.tick {
+			hz := p.Sounds[i].Hz
+			if k := e.tick[i].note.CurrentIndex(); k >= 0 {
+				hz = tickNotes[k].Hz
+			}
+			p.Sounds[i] = cuesynth.TickSound{Hz: hz}
 		}
 	}
 	return p
@@ -536,8 +638,31 @@ func (e *tickEditor) readSig() (sig string, num, den int, err error) {
 	return cuesynth.TickKey(num, den), num, den, nil
 }
 
-// readPattern is the pattern the letters hold, which may be empty.
+// convertGroups turns group notation in the pattern box into its letters.
+func (e *tickEditor) convertGroups() {
+	text := e.letters.Text()
+	if !strings.ContainsAny(text, "0123456789") {
+		return
+	}
+	if pat, ok := cuesynth.GroupPattern(text); ok {
+		e.letters.SetText(pat)
+		e.w.announce(strings.TrimSpace(text)+" is "+pat+".", true)
+	}
+}
+
+// readPattern is the pattern the box holds, as letters, which may be empty.
 func (e *tickEditor) readPattern() (string, error) {
+	if text := e.letters.Text(); strings.ContainsAny(text, "0123456789") {
+		pat, ok := cuesynth.GroupPattern(text)
+		if !ok {
+			return "", fmt.Errorf("Write groups as numbers joined by +, such as 3+2+2, up to %d counts in all.", cuesynth.MaxTickPattern)
+		}
+		e.letters.SetText(pat)
+		return pat, nil
+	}
+	if len(strings.ReplaceAll(strings.TrimSpace(e.letters.Text()), " ", "")) > cuesynth.MaxTickPattern {
+		return "", fmt.Errorf("A pattern has at most %d counts.", cuesynth.MaxTickPattern)
+	}
 	var sb strings.Builder
 	for _, c := range strings.ToUpper(strings.TrimSpace(e.letters.Text())) {
 		switch {

@@ -71,6 +71,7 @@ type TickSet struct {
 	Tone             float64 // how long the resonant wave rings, 0 to 1
 	Poly             bool    // the stronger counts sound with the weaker ones' notes under them
 	Sounds           [TickSlots]TickSound
+	Logic            bool // the editor shows it as Logic does: a note for each tick
 	Default          string
 	Patterns         map[string]string // "7/8" -> "ABCBCBC"
 }
@@ -91,7 +92,7 @@ func WoodblockSet() *TickSet {
 // sounding together where they meet. Logic numbers middle C as C3, so these are 1568, 1047 and 1245 Hz.
 func LogicClickSet() *TickSet {
 	t := WoodblockSet()
-	t.Name, t.Wave, t.Poly = TickLogic, "resonant", true
+	t.Name, t.Wave, t.Poly, t.Logic = TickLogic, "resonant", true, true
 	for i, hz := range []float64{1567.98, 1046.5, 1244.51, 1046.5} {
 		t.Sounds[i] = TickSound{false, hz, ""}
 	}
@@ -113,6 +114,54 @@ func IsTickPattern(p string) bool {
 		}
 	}
 	return true
+}
+
+// GroupPattern turns group notation, such as 3+2+2, into a pattern: A on the bar's first count, C on the first count of each later
+// group and B on the rest (3+2+2 is ABBCBCB). The numbers may be joined by + or ). ok is false for anything else.
+func GroupPattern(text string) (pattern string, ok bool) {
+	var b strings.Builder
+	for i, part := range strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, " ", ""), ")", "+"), "+") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 || n > MaxTickPattern || b.Len()+n > MaxTickPattern {
+			return "", false
+		}
+		first := "C"
+		if i == 0 {
+			first = "A"
+		}
+		b.WriteString(first + strings.Repeat("B", n-1))
+	}
+	return b.String(), true
+}
+
+// TickNote is a note a tick can have in the Logic style: its name as Logic numbers it (middle C is C3) and its frequency.
+type TickNote struct {
+	Name string
+	Hz   float64
+}
+
+// TickNotes are the notes within a tick's 40 to 12000 Hz, lowest first.
+func TickNotes() []TickNote {
+	names := []string{"C", "C sharp", "D", "D sharp", "E", "F", "F sharp", "G", "G sharp", "A", "A sharp", "B"}
+	var notes []TickNote
+	for m := 0; m <= 135; m++ {
+		hz := math.Round(440*math.Pow(2, float64(m-69)/12)*100) / 100
+		if hz >= 40 && hz <= 12000 {
+			notes = append(notes, TickNote{fmt.Sprintf("%s %d", names[m%12], m/12-2), hz})
+		}
+	}
+	return notes
+}
+
+// NearestTickNote is the place in TickNotes of the note closest to a frequency.
+func NearestTickNote(notes []TickNote, hz float64) int {
+	best := 0
+	for i, n := range notes {
+		if math.Abs(math.Log(n.Hz/math.Max(1, hz))) < math.Abs(math.Log(notes[best].Hz/math.Max(1, hz))) {
+			best = i
+		}
+	}
+	return best
 }
 
 // TickKey is the key of a time signature in Patterns.
@@ -183,6 +232,8 @@ func ParseTickSet(name, text string) *TickSet {
 			if f, err := strconv.ParseFloat(val, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				t.Tone = math.Max(0, math.Min(1, f))
 			}
+		case key == "MODE":
+			t.Logic = strings.EqualFold(val, "logic")
 		case key == "VOICES":
 			t.Poly = strings.EqualFold(val, "poly")
 		case key == "MS":
@@ -254,6 +305,9 @@ func tickNum(f float64) string { return strconv.FormatFloat(math.Round(f*100)/10
 func (t *TickSet) Text() string {
 	var b strings.Builder
 	b.WriteString("# A beat tick sound: four sounds, A to D, and which plays on each count of a bar.\n")
+	if t.Logic {
+		b.WriteString("mode=logic\n")
+	}
 	b.WriteString("wave=" + t.Wave + "\n")
 	b.WriteString("ms=" + tickNum(t.Ms) + "\n")
 	b.WriteString("volume=" + tickNum(t.Volume) + "\n")
