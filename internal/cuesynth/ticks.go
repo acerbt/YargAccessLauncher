@@ -488,8 +488,8 @@ func (t *TickSet) peak(slot int) float64 {
 	return math.Min(0.98, 0.8*math.Pow(10, db/20))
 }
 
-// tickWave is a plain wave at a flat level for its length, with a short fade in and out against clicks, as a DAW's metronome beep
-// is. The levels are roughly matched to the ear: a square wave is much louder than a sine at the same peak.
+// tickWave is a plain wave at a flat level for its length and then cut off, with no decay, as REAPER's metronome beep is. Only its
+// start is faded in, for 1 ms. The levels are roughly matched to the ear: a square wave is much louder than a sine at the same peak.
 func tickWave(shape string, hz, seconds, peak float64) []float64 {
 	n := max(8, int(math.Round(seconds*RATE)))
 	d := make([]float64, n)
@@ -501,7 +501,6 @@ func tickWave(shape string, hz, seconds, peak float64) []float64 {
 		gain = 0.8
 	}
 	attack := max(1, min(n/4, RATE/1000))
-	release := max(1, min(n/2, RATE/250))
 	for i := range d {
 		sine := math.Sin(2 * math.Pi * hz * float64(i) / RATE)
 		tri := 2 / math.Pi * math.Asin(sine)
@@ -523,8 +522,6 @@ func tickWave(shape string, hz, seconds, peak float64) []float64 {
 		env := 1.0
 		if i < attack {
 			env = float64(i) / float64(attack)
-		} else if i >= n-release {
-			env = float64(n-1-i) / float64(release)
 		}
 		d[i] = v * gain * peak * env
 	}
