@@ -117,10 +117,10 @@ func IsTickPattern(p string) bool {
 }
 
 // GroupPattern turns group notation, such as 3+2+2, into a pattern: A on the bar's first count, C on the first count of each later
-// group and B on the rest (3+2+2 is ABBCBCB). The numbers may be joined by + or ). ok is false for anything else.
+// group and B on the rest (3+2+2 is ABBCBCB). The numbers are joined by +. ok is false for anything else.
 func GroupPattern(text string) (pattern string, ok bool) {
 	var b strings.Builder
-	for i, part := range strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, " ", ""), ")", "+"), "+") {
+	for i, part := range strings.Split(strings.ReplaceAll(text, " ", ""), "+") {
 		n, err := strconv.Atoi(part)
 		if err != nil || n < 1 || n > MaxTickPattern || b.Len()+n > MaxTickPattern {
 			return "", false
