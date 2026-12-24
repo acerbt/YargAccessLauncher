@@ -24,10 +24,13 @@ import (
 // waveform names are in the order of cuesynth.TickWaves.
 var (
 	tickKindNames = []string{"Frequency", "Sample file"}
-	tickWaveNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave", "Resonant click"}
+	tickWaveNames = []string{"Woodblock", "Sine wave", "Square wave", "Triangle wave", "Triangle plus square wave"}
 )
 
 const tickSampleKind = 1
+
+// The place of the sine wave in the waveforms.
+const tickSineWave = 1
 
 var (
 	tickSigChoices = []string{"Default", "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", "3/8", "5/8", "6/8", "7/8", "9/8", "12/8", "2/2", "3/2"}
@@ -326,7 +329,9 @@ func (e *tickEditor) fill(p *cuesynth.TickSet) {
 		t.note.SetCurrentIndex(cuesynth.NearestTickNote(tickNotes, s.Hz))
 		e.showTick(i)
 	}
-	for k, w := range cuesynth.TickWaves {
+	// A Logic style profile has no waveform of the standard list: it gets a sine if the mode is changed.
+	e.wave.SetCurrentIndex(tickSineWave)
+	for k, w := range cuesynth.TickWaves[:len(tickWaveNames)] {
 		if w == p.Wave {
 			e.wave.SetCurrentIndex(k)
 		}
@@ -389,12 +394,8 @@ func (e *tickEditor) onModeChosen() {
 			t.source.SetCurrentIndex(0)
 		}
 	}
-	if !logic {
-		for k, w := range cuesynth.TickWaves {
-			if w == "resonant" {
-				e.wave.SetCurrentIndex(k)
-			}
-		}
+	if !logic && e.wave.CurrentIndex() < 0 {
+		e.wave.SetCurrentIndex(tickSineWave)
 	}
 	e.showMode()
 }
@@ -431,12 +432,8 @@ func (e *tickEditor) showWave() {
 		return
 	}
 	e.waveRow.SetVisible(anyFreq)
-	resonant := false
-	if k := e.wave.CurrentIndex(); k >= 0 && k < len(cuesynth.TickWaves) {
-		resonant = cuesynth.TickWaves[k] == "resonant"
-	}
-	e.msRow.SetVisible(anyFreq && !resonant && e.wave.CurrentIndex() > 0)
-	e.toneRow.SetVisible(anyFreq && resonant)
+	e.msRow.SetVisible(anyFreq && e.wave.CurrentIndex() > 0)
+	e.toneRow.SetVisible(false)
 }
 
 // collect is the profile as the controls show it.

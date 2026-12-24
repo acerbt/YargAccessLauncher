@@ -15,7 +15,7 @@ func TestLogicClickSet(t *testing.T) {
 		t.Fatalf("text changed:\n%s\n%s", set.Text(), again.Text())
 	}
 	for slot := range TickSlots {
-		if n := len(set.Render(slot, "")); n < 3300 || n > 3370 {
+		if n := len(set.Render(slot, "")); n < 3270 || n > 3340 {
 			t.Errorf("slot %d is %d samples, want about 76 ms", slot, n)
 		}
 	}
@@ -25,6 +25,13 @@ func TestLogicClickSet(t *testing.T) {
 	}
 	if got != "ABCBCBB" {
 		t.Errorf("7/8 = %s", got)
+	}
+	if !ParseTickSet("h", "wave=resonant\n").Logic {
+		t.Error("a resonant set is not in the Logic mode")
+	}
+	short, long := resonantTick(1046.5, 0, 0.8), resonantTick(1046.5, 1, 0.8)
+	if len(short) > 100 || len(long) < 15000 {
+		t.Errorf("tone runs from %d to %d samples", len(short), len(long))
 	}
 	two := set.Render(0, "")
 	set.Three = true

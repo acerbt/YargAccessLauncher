@@ -81,7 +81,7 @@ type TickSet struct {
 // WoodblockSet is the stock set: A is the bar's block and B the beat's, as Beat Ticks always sounded, and C and D are two more
 // blocks, lower and higher, for patterns that use them.
 func WoodblockSet() *TickSet {
-	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Tone: 0.5, Patterns: map[string]string{}}
+	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Tone: 0.7, Patterns: map[string]string{}}
 	t.Sounds[0] = TickSound{false, 1050, ""}
 	t.Sounds[1] = TickSound{false, 700, ""}
 	t.Sounds[2] = TickSound{false, 850, ""}
@@ -265,6 +265,10 @@ func ParseTickSet(name, text string) *TickSet {
 				t.Patterns[TickKey(num, den)] = val
 			}
 		}
+	}
+	// The resonant wave is the Logic style's, and only its editor mode has it.
+	if t.Wave == "resonant" {
+		t.Logic = true
 	}
 	return t
 }
@@ -527,10 +531,10 @@ func tickWave(shape string, hz, seconds, peak float64) []float64 {
 	return d
 }
 
-// resonantTick is one impulse through a resonant filter, as Metronome.cs makes it: a sine that dies away, in 2 ms (to 1/e) at
+// resonantTick is one impulse through a resonant filter, as Metronome.cs makes it: a sine that dies away, in 0.2 ms (to 1/e) at
 // tone 0 to 60 ms at tone 1 for C5 and half as long an octave up, rendered until it is 60 dB down, half a second at most.
 func resonantTick(hz, tone, peak float64) []float64 {
-	tau := 0.002 * math.Pow(30, tone) * 1046.5 / hz
+	tau := 0.0002 * math.Pow(300, tone) * 1046.5 / hz
 	n := max(8, int(math.Min(RATE/2, math.Ceil(tau*6.9*RATE))))
 	d := make([]float64, n)
 	maxv := 0.0
