@@ -78,7 +78,7 @@ type TickSet struct {
 // WoodblockSet is the stock set: A is the bar's block and B the beat's, as Beat Ticks always sounded, and C and D are two more
 // blocks, lower and higher, for patterns that use them.
 func WoodblockSet() *TickSet {
-	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Tone: 0.7, Patterns: map[string]string{}}
+	t := &TickSet{Name: TickBuiltin, Wave: "woodblock", Ms: 20, Tone: 0.35, Patterns: map[string]string{}}
 	t.Sounds[0] = TickSound{false, 1050, ""}
 	t.Sounds[1] = TickSound{false, 700, ""}
 	t.Sounds[2] = TickSound{false, 850, ""}
