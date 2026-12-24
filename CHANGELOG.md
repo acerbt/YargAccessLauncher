@@ -1,9 +1,12 @@
 # Changelog
 
-12/23/2026 (0.1.14.1):
+12/24/2026 (0.1.14.1):
 
 - Acer's build of the launcher now includes the upstream launcher's 0.1.14 release, below: Rock Band songs in the Chart editor and the .chart fixes. The Chart editor's sounds follow the YargAccess settings saved in the game for these songs too.
 - Fixed: a song opened read only in the Chart editor now plays with its own bar lines, as the game and the song preview do, where before they were worked out from the time signatures. This changes where a Bar Look-ahead and Listen and Repeat fall in a song whose bar lines differ from its time signatures. A project copy is still saved with bar lines from the time signatures.
+- New: the Beat tick editor has an Editor mode. In Logic style, each tick is chosen as a note (numbered as Logic does, middle C is C3) instead of a type, frequency or sample, and plays a resonant click, with Tone for how long it rings and Voices for mono, or poly with two or three notes on the down beat. Logic style has no built-in profile: start from the stock woodblock, switch the mode and choose the notes.
+- New: a pattern can be typed as groups, such as 3+2+2, in either mode. It becomes letters: A starts the bar, C starts each later group and B is every other count, so 3+2+2 is ABBCBCB.
+- Changed: the sine, square, triangle and triangle plus square ticks no longer fade out, as in the mod and in REAPER's metronome.
 
 12/23/2026 (0.1.14):
 
